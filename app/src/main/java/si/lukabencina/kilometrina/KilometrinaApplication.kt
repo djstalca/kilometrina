@@ -24,6 +24,7 @@ class KilometrinaApplication : Application() {
             savedPlaceRepository = savedPlaceRepository,
             settingsRepository = settingsRepository,
             calendarSuggestionRepository = calendarSuggestionRepository,
+            restoring = { backupRepository.isRestoring },
         )
     }
     val backupRepository by lazy {

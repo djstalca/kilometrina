@@ -16,6 +16,11 @@ data class SegmentEvaluation(
 )
 
 object TrackingMath {
+    // A small movement near the last point can refine the address. Other rejected fixes cannot.
+    fun canUseEndpoint(segment: SegmentEvaluation?, ageSeconds: Double, accuracy: Float): Boolean =
+        ageSeconds in 0.0..30.0 && accuracy in 0f..50f &&
+            (segment == null || segment.accepted || segment.rejectionReason == SegmentRejectionReason.GpsJitter)
+
     fun evaluateSegment(
         distanceMeters: Double,
         elapsedSeconds: Double,

@@ -109,6 +109,14 @@ interface TripDao {
         seedExpenses(id)
         return id
     }
+    @Transaction
+    suspend fun startWithPoint(trip: TripEntity, point: LocationPointEntity): Long {
+        check(getActiveTrip() == null) { "Vožnja se že beleži." }
+        val id = insertTrip(trip)
+        insertPoint(point.copy(tripId = id))
+        return id
+    }
+
     @Insert
     suspend fun insertTrip(trip: TripEntity): Long
 
@@ -141,6 +149,9 @@ interface TripDao {
 
     @Query("SELECT * FROM trips ORDER BY id")
     suspend fun getAllTrips(): List<TripEntity>
+
+    @Query("SELECT * FROM location_points WHERE id > :after ORDER BY id LIMIT 1000")
+    suspend fun getPointBatch(after: Long): List<LocationPointEntity>
 
     @Query("SELECT * FROM location_points ORDER BY id")
     suspend fun getAllPoints(): List<LocationPointEntity>

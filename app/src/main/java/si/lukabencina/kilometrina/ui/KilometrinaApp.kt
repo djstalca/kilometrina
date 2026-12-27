@@ -1,5 +1,6 @@
 package si.lukabencina.kilometrina.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,14 +18,19 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.time.YearMonth
 
 private enum class MainTab(val label: String) {
     Home("Domov"),
@@ -41,6 +47,12 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
     var expenseTripId by rememberSaveable { mutableStateOf<Long?>(null) }
     var editTripId by rememberSaveable { mutableStateOf<Long?>(null) }
     val selectedTab = MainTab.valueOf(selectedTabName)
+    var selectedMonthValue by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
+    val selectedMonth = remember(selectedMonthValue) { YearMonth.parse(selectedMonthValue) }
+    // Keeps typed text and scroll positions while the user looks at another tab.
+    val tabStates = rememberSaveableStateHolder()
+
+    BackHandler(enabled = selectedTab != MainTab.Home) { selectedTabName = MainTab.Home.name }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -60,14 +72,20 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
                         selected = selectedTab == tab,
                         onClick = { selectedTabName = tab.name },
                         icon = { Icon(icon, contentDescription = null) },
-                        label = { Text(tab.label) },
+                        label = {
+                            Text(
+                                tab.label,
+                                maxLines = 1,
+                                autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp, stepSize = 0.5.sp),
+                            )
+                        },
                     )
                 }
             }
         },
     ) { innerPadding ->
         Box(Modifier.padding(innerPadding)) {
-            when (selectedTab) {
+            tabStates.SaveableStateProvider(selectedTab.name) { when (selectedTab) {
                 MainTab.Home -> HomeScreen(
                     uiState = uiState,
                     onOpenExpenses = { expenseTripId = it },
@@ -75,7 +93,15 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
                     onStop = viewModel::stopTrip,
                     onResumeRecovered = viewModel::resumeRecoveredTrip,
                     onFinishRecovered = viewModel::finishRecoveredTrip,
-                    onOpenTrips = { selectedTabName = MainTab.Trips.name },
+                    onOpenTrips = {
+                        uiState.recentTrip?.let { selectedMonthValue = tripMonth(it).toString() }
+                        selectedTabName = MainTab.Trips.name
+                    },
+                    onOpenCurrentMonth = {
+                        selectedMonthValue = YearMonth.now().toString()
+                        selectedTabName = MainTab.Trips.name
+                    },
+                    onSelectVehicle = viewModel::setDefaultVehicle,
                     onConfirmRouteReview = viewModel::confirmRouteReview,
                     onEditRouteReview = { tripId ->
                         editTripId = tripId
@@ -94,6 +120,9 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
                     onUpdateTrip = viewModel::updateTrip,
                     onAddManualTrip = viewModel::addManualTrip,
                     onAddAttachment = viewModel::addAttachment,
+                    copyAttachment = viewModel::copyAttachment,
+                    selectedMonth = selectedMonth,
+                    onMonthChange = { selectedMonthValue = it.toString() },
                     initialEditTripId = editTripId,
                     onInitialEditConsumed = { editTripId = null },
                 )
@@ -102,6 +131,8 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
                     settings = uiState.settings,
                     attachments = uiState.attachments,
                     copyAttachment = viewModel::copyAttachment,
+                    selectedMonth = selectedMonth,
+                    onMonthChange = { selectedMonthValue = it.toString() },
                     expenses = uiState.expenses,
                     loadPackageSnapshot = viewModel::getExportSnapshot,
                 )
@@ -124,7 +155,7 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
                     onDeleteVehicle = viewModel::deleteVehicle,
                     onSetDefaultVehicle = viewModel::setDefaultVehicle,
                 )
-            }
+            } }
         }
     }
     expenseTripId?.let { tripId ->

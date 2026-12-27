@@ -46,7 +46,7 @@ class VehicleRepository(private val context: Context) {
 
     suspend fun upsert(vehicle: Vehicle, makeDefault: Boolean = false) {
         val normalized = vehicle.copy(
-            name = vehicle.name.trim().take(80),
+            name = vehicle.name.trim().take(100),
             registrationPlate = vehicle.registrationPlate.trim().uppercase().take(24),
         )
         if (normalized.name.isBlank() || normalized.registrationPlate.isBlank()) return
@@ -98,7 +98,7 @@ class VehicleRepository(private val context: Context) {
         val clean = state.vehicles
             .map {
                 it.copy(
-                    name = it.name.trim().take(80),
+                    name = it.name.trim().take(100),
                     registrationPlate = it.registrationPlate.trim().uppercase().take(24),
                 )
             }

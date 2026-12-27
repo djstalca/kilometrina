@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,7 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.GpsFixed
 import androidx.compose.material.icons.outlined.GpsNotFixed
 import androidx.compose.material.icons.outlined.LocationOff
@@ -30,7 +31,7 @@ import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -53,9 +54,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import java.time.YearMonth
 import java.util.Locale
 import kotlinx.coroutines.delay
 import si.lukabencina.kilometrina.data.TripEntity
+import si.lukabencina.kilometrina.data.VehicleState
 import si.lukabencina.kilometrina.location.GpsSignalEvaluator
 import si.lukabencina.kilometrina.location.GpsSignalQuality
 import si.lukabencina.kilometrina.location.SegmentRejectionReason
@@ -77,6 +80,8 @@ fun HomeScreen(
     onConfirmRouteReview: (Long) -> Unit,
     onEditRouteReview: (Long) -> Unit,
     onOpenExpenses: (Long) -> Unit = {},
+    onSelectVehicle: (String) -> Unit = {},
+    onOpenCurrentMonth: () -> Unit = onOpenTrips,
 ) {
     val context = LocalContext.current
     var purpose by rememberSaveable { mutableStateOf("") }
@@ -151,24 +156,26 @@ fun HomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = "Kilometrina",
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = when {
-                    uiState.recoveryRequired -> "Nedokončana vožnja potrebuje potrditev."
-                    uiState.activeTrip == null -> "Službene poti brez ročnega zapisovanja."
-                    else -> "Vožnja se trenutno beleži."
-                },
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        ScreenHeader(
+            title = "Kilometrina",
+            subtitle = when {
+                uiState.recoveryRequired -> "Nedokončana vožnja potrebuje potrditev."
+                uiState.activeTrip == null -> null
+                else -> "Vožnja se trenutno beleži."
+            },
+        )
+
+        if (uiState.activeTrip == null) {
+            uiState.routeReviewTrip?.let { trip ->
+                RouteReviewCard(
+                    trip = trip,
+                    onConfirm = { onConfirmRouteReview(trip.id) },
+                    onEdit = { onEditRouteReview(trip.id) },
+                )
+            }
         }
 
         AnimatedContent(targetState = uiState.activeTrip, contentKey = { it?.id }, label = "trip-state") { activeTrip ->
@@ -180,6 +187,8 @@ fun HomeScreen(
                     onDescriptionChange = { description = it },
                     purposeSuggestions = purposeSuggestions,
                     ratePerKm = uiState.settings.ratePerKm,
+                    vehicleState = uiState.vehicleState,
+                    onSelectVehicle = onSelectVehicle,
                     startState = startState,
                     onStart = { requestLocation(PendingLocationAction.Start) },
                 )
@@ -198,41 +207,9 @@ fun HomeScreen(
             }
         }
 
+        if (uiState.recentTrip != null) MonthSummaryCard(uiState.trips, onOpenCurrentMonth)
         uiState.recentTrip?.let { recent ->
             RecentTripCard(recent, onOpenTrips)
-        }
-    }
-
-    if (uiState.activeTrip == null) {
-        uiState.routeReviewTrip?.let { trip ->
-            AlertDialog(
-                onDismissRequest = { },
-                title = { Text("Preveri zaznano relacijo") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Iz GPS trase sem samodejno zaznal postanek in sestavil relacijo:")
-                        Text(
-                            formatTripRoute(trip),
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            "Če je relacija pravilna, jo potrdi. Če postanek ni pravilen ali kaj manjka, jo lahko takoj urediš.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(onClick = { onConfirmRouteReview(trip.id) }) {
-                        Text("Potrdi")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { onEditRouteReview(trip.id) }) {
-                        Text("Uredi")
-                    }
-                },
-            )
         }
     }
 
@@ -280,6 +257,42 @@ fun HomeScreen(
 }
 
 @Composable
+private fun RouteReviewCard(trip: TripEntity, onConfirm: () -> Unit, onEdit: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.extraLarge) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("Je zaznana relacija pravilna?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("${formatShortDay(trip.startTime)} • ${formatTripRoute(trip)}", style = MaterialTheme.typography.bodyMedium)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onEdit) { Text("Uredi") }
+                Spacer(Modifier.size(8.dp))
+                Button(onClick = onConfirm) { Text("Potrdi") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthSummaryCard(trips: List<TripEntity>, onOpenTrips: () -> Unit) {
+    val month = YearMonth.now()
+    val summary = remember(trips, month) {
+        ReportCalculator.summarize(trips.filter { it.endTime != null && tripMonth(it) == month })
+    }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge, onClick = onOpenTrips) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(formatMonth(month), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(modifier = Modifier.fillMaxWidth()) {
+                MetricText("Službene", summary.tripCount.toString(), Modifier.weight(1f))
+                MetricText("Kilometri", formatKm(summary.distanceKm * 1000.0), Modifier.weight(1f))
+                MetricText("Skupaj", formatMoney(summary.totalAmount), Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
 private fun ReadyCard(
     purpose: String,
     onPurposeChange: (String) -> Unit,
@@ -287,41 +300,21 @@ private fun ReadyCard(
     onDescriptionChange: (String) -> Unit,
     purposeSuggestions: List<Pair<String, String>>,
     ratePerKm: Double,
+    vehicleState: VehicleState,
+    onSelectVehicle: (String) -> Unit,
     startState: StartState,
     onStart: () -> Unit,
 ) {
+    var showDescription by rememberSaveable { mutableStateOf(false) }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = MaterialTheme.shapes.extraLarge,
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text("Pripravljen", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "GPS začne beležiti po pritisku gumba.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = MaterialTheme.shapes.large,
-                ) {
-                    Icon(
-                        Icons.Outlined.Navigation,
-                        contentDescription = null,
-                        modifier = Modifier.padding(12.dp).size(28.dp),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
-            }
+            Text("Pripravljen", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
 
             OutlinedTextField(
                 value = purpose,
@@ -331,40 +324,32 @@ private fun ReadyCard(
                 singleLine = true,
             )
 
-            OutlinedTextField(
-                value = description,
-                onValueChange = { onDescriptionChange(it.take(500)) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Opis vožnje") },
-                supportingText = { Text("Kaj boš na tej vožnji opravil.") },
-                minLines = 2,
-                maxLines = 3,
-            )
-
             if (purposeSuggestions.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "Hitri nameni",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(purposeSuggestions, key = { "${it.first}|${it.second}" }) { suggestion ->
-                            SuggestionChip(
-                                onClick = { onPurposeChange(suggestion.second) },
-                                label = { Text(suggestion.first) },
-                            )
-                        }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(purposeSuggestions, key = { "${it.first}|${it.second}" }) { suggestion ->
+                        SuggestionChip(
+                            onClick = { onPurposeChange(suggestion.second) },
+                            label = { Text(suggestion.second) },
+                        )
                     }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("Postavka", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(String.format(Locale.forLanguageTag("sl-SI"), "%.2f €/km", ratePerKm), fontWeight = FontWeight.Medium)
+            if (showDescription || description.isNotEmpty()) {
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { onDescriptionChange(it.take(500)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Opis vožnje") },
+                    placeholder = { Text("Kaj boš na tej vožnji opravil") },
+                    maxLines = 3,
+                )
+            } else {
+                TextButton(onClick = { showDescription = true }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Dodaj opis")
+                }
             }
 
             Button(
@@ -380,7 +365,7 @@ private fun ReadyCard(
                 } else {
                     Icon(Icons.Outlined.LocationOn, contentDescription = null)
                     Spacer(Modifier.size(8.dp))
-                    Text("Začni vožnjo")
+                    Text("Začni vožnjo", style = MaterialTheme.typography.titleMedium)
                 }
             }
 
@@ -391,6 +376,30 @@ private fun ReadyCard(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+
+            // The vehicle and rate are stored with the trip, so show them before it starts.
+            val rate = String.format(Locale.forLanguageTag("sl-SI"), "%.2f €/km", ratePerKm)
+            if (vehicleState.vehicles.size > 1) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(vehicleState.vehicles, key = { it.id }) { vehicle ->
+                        FilterChip(
+                            selected = vehicle.id == vehicleState.defaultVehicle?.id,
+                            onClick = { onSelectVehicle(vehicle.id) },
+                            label = { Text(vehicle.name) },
+                        )
+                    }
+                }
+            }
+            Text(
+                listOfNotNull(
+                    vehicleState.defaultVehicle?.let {
+                        if (vehicleState.vehicles.size > 1) it.registrationPlate else "${it.name} • ${it.registrationPlate}"
+                    },
+                    rate,
+                ).joinToString(" • "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -416,15 +425,14 @@ private fun ActiveTripCard(
             delay(1_000)
         }
     }
-    val minutes = ((now - trip.startTime).coerceAtLeast(0L) / 60_000L)
 
     Surface(
         color = MaterialTheme.colorScheme.primaryContainer,
         shape = MaterialTheme.shapes.extraLarge,
     ) {
         Column(
-            modifier = Modifier.padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
@@ -471,7 +479,7 @@ private fun ActiveTripCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Metric("Začetek", formatTime(trip.startTime), Modifier.weight(1f))
-                Metric("Čas", "$minutes min", Modifier.weight(1f))
+                Metric("Čas", formatDuration(now - trip.startTime), Modifier.weight(1f))
                 Metric("Kilometrina", formatMoney(tripCompensation(trip)), Modifier.weight(1f))
             }
 
@@ -479,11 +487,6 @@ private fun ActiveTripCard(
                 Text("Odhod", style = MaterialTheme.typography.labelLarge)
                 Text(shortLocation(trip.startAddress), color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
             }
-
-            OutlinedButton(onClick = onExpenses, modifier = Modifier.fillMaxWidth()) {
-                Text(if (expenseCount == 0) "Dodaj strošek" else "Stroški ${formatMoney(tripAdditionalCosts(trip))} · $expenseCount postavk")
-            }
-            if (expenseCount > 0) Text("Skupaj ${formatMoney(tripTotalCost(trip))}", style = MaterialTheme.typography.titleMedium)
 
             if (recoveryRequired) {
                 Text(
@@ -513,14 +516,19 @@ private fun ActiveTripCard(
                     )
                 }
             } else {
-                FilledTonalButton(
+                Button(
                     onClick = onStop,
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    modifier = Modifier.fillMaxWidth().height(60.dp),
                     shape = MaterialTheme.shapes.large,
                 ) {
-                    Text("Končaj vožnjo")
+                    Text("Končaj vožnjo", style = MaterialTheme.typography.titleMedium)
                 }
             }
+
+            OutlinedButton(onClick = onExpenses, modifier = Modifier.fillMaxWidth()) {
+                Text(if (expenseCount == 0) "Dodaj strošek" else "Stroški ${formatMoney(tripAdditionalCosts(trip))} · ${expenseCountLabel(expenseCount)}")
+            }
+            if (expenseCount > 0) Text("Skupaj ${formatMoney(tripTotalCost(trip))}", style = MaterialTheme.typography.titleMedium)
         }
     }
 }

@@ -103,7 +103,7 @@ fun ExpenseManagerDialog(
             Column(Modifier.fillMaxWidth().heightIn(max = 720.dp).imePadding()
                 .verticalScroll(scroll).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Stroški vožnje", style = MaterialTheme.typography.headlineSmall)
-                Text("Skupaj ${formatMoney(entries.sumOf { it.amountCents.toLong() } / 100.0)} · ${entries.size} postavk")
+                Text("Skupaj ${formatMoney(entries.sumOf { it.amountCents.toLong() } / 100.0)} · ${expenseCountLabel(entries.size)}")
                 Text("Strošek shraniš najprej. Račun lahko dodaš tudi pozneje.", style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
                 Text(if (editing) "Uredi strošek" else "Dodaj strošek", style = MaterialTheme.typography.titleMedium)
@@ -143,19 +143,7 @@ fun ExpenseManagerDialog(
                         busy = true; error = null
                         scope.launch {
                             try {
-                                val file = withContext(Dispatchers.IO) {
-                                    val directory = File(context.cacheDir, "receipt-preview").apply { mkdirs() }
-                                    val suffix = when (receipt.mimeType) {
-                                        "application/pdf" -> ".pdf"; "image/png" -> ".png"; "image/webp" -> ".webp"
-                                        "image/heic" -> ".heic"; "image/heif" -> ".heif"; "image/gif" -> ".gif"
-                                        "image/bmp" -> ".bmp"; "image/tiff" -> ".tif"; "image/svg+xml" -> ".svg"
-                                        "image/jpeg" -> ".jpg"; else -> ".bin"
-                                    }
-                                    File(directory, "receipt-${receipt.id}$suffix").also { target -> target.outputStream().use { copyReceipt(receipt, it) } }
-                                }
-                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW)
-                                    .setDataAndType(uri, receipt.mimeType).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                                openAttachment(context, receipt, copyReceipt)
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (failure: Exception) { error = "Računa ni bilo mogoče odpreti. Preveri, ali imaš nameščen pregledovalnik." }
                             finally { busy = false }

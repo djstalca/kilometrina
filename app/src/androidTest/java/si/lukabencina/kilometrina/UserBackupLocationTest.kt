@@ -20,7 +20,10 @@ class UserBackupLocationTest {
         val db=Room.inMemoryDatabaseBuilder(context,AppDatabase::class.java).build()
         try {
             val backup=BackupRepository(db,SettingsRepository(context),SavedPlaceRepository(context),VehicleRepository(context))
-            backup.restoreBackupJson(raw)
+            val undo = File(context.cacheDir, "test-undo.json")
+            try {
+                BackupStream.preview(raw.byteInputStream(), context.cacheDir).use { backup.restore(it, undo) }
+            } finally { undo.delete() }
             val after=backup.createBackupJson()
             val decoded=BackupCodec.decode(after)
             assertEquals(incoming.trips.associateBy { it.id },decoded.trips.associateBy { it.id })
@@ -29,7 +32,7 @@ class UserBackupLocationTest {
             assertEquals(incoming.vehicles,decoded.vehicles)
             assertEquals(incoming.settings,decoded.settings)
             assertEquals(incoming.expenses.associateBy { it.id },decoded.expenses.associateBy { it.id })
-            File(context.getExternalFilesDir(null),"backup-location-roundtrip.json").writeText(after)
+            assertEquals(incoming.attachments.size, decoded.attachments.size)
         } finally { db.close() }
     }
 }

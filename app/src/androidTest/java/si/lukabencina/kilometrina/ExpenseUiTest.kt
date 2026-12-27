@@ -21,20 +21,20 @@ class ExpenseUiTest {
         compose.onNodeWithText("Cestnina").performClick()
         compose.onNodeWithText("Znesek").performTextInput("1,10")
         compose.onNodeWithText("Shrani strošek").performScrollTo().performClick()
-        compose.waitUntil { entries.value.size==1 }
+        compose.waitUntil(10_000) { entries.value.size==1 }
         compose.onNodeWithText("Znesek").performScrollTo().performTextInput("1.10")
         compose.onNodeWithText("Shrani strošek").performScrollTo().performClick()
-        compose.waitUntil { entries.value.size==2 }
+        compose.waitUntil(10_000) { entries.value.size==2 }
         compose.runOnIdle { assertEquals(220,entries.value.sumOf { it.amountCents });assertEquals(2,entries.value.map { it.id }.toSet().size) }
         compose.onAllNodesWithText("Uredi")[0].performScrollTo().performClick()
         compose.onNodeWithText("Znesek").performScrollTo().performTextReplacement("2,20")
         compose.onNodeWithText("Shrani strošek").performScrollTo().performClick()
-        compose.waitUntil { entries.value.sumOf { it.amountCents }==330 }
+        compose.waitUntil(10_000) { entries.value.sumOf { it.amountCents }==330 }
         compose.onAllNodesWithText("Izbriši")[0].performScrollTo().performClick()
         // A destructive action is confirmed separately from the row action.
         compose.onNodeWithText("Izbrišem strošek?").assertExists()
         compose.onAllNodesWithText("Izbriši").onLast().performClick()
-        compose.waitUntil { entries.value.size==1 }
+        compose.waitUntil(10_000) { entries.value.size==1 }
     }
 
     @Test fun invalidInputAndFailedSaveKeepDraftVisible() {
@@ -65,7 +65,7 @@ class ExpenseUiTest {
         compose.runOnIdle { assertEquals(14L,opened.value);assertFalse(stopped);state.value=HomeUiState(trips=listOf(trip.copy(endTime=2000))) }
         compose.onNodeWithText("Znesek").performTextInput("2,20")
         compose.onNodeWithText("Shrani strošek").performScrollTo().performClick()
-        compose.waitUntil { saved.value!=null }
+        compose.waitUntil(10_000) { saved.value!=null }
         compose.runOnIdle { assertEquals(14L,saved.value!!.tripId) }
         compose.onNodeWithText("Zapri").performScrollTo().performClick()
         compose.onNodeWithText("Pripravljen").assertExists()

@@ -153,13 +153,10 @@ class LocationTrackingService : Service() {
         val fixAgeSeconds = ((SystemClock.elapsedRealtime() - fixElapsedMs).coerceAtLeast(0L)) / 1000.0
         TrackingDiagnostics.locationFix(fixElapsedMs, location.accuracy)
 
-        // Keep the freshest plausible fix for the trip endpoint even when a
-        // tiny movement is rejected as jitter.
-        if (fixAgeSeconds <= 30.0 && location.accuracy <= 50f) {
+        val result = repository.appendLocation(tripId, location)
+        if (location.hasAccuracy() && TrackingMath.canUseEndpoint(result.evaluation, fixAgeSeconds, location.accuracy)) {
             lastLocation = location
         }
-
-        val result = repository.appendLocation(tripId, location)
         result.evaluation?.let { evaluation ->
             if (evaluation.accepted) {
                 TrackingDiagnostics.acceptedSegment()

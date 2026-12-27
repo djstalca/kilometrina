@@ -60,8 +60,8 @@ class TripEditorSafetyTest {
         compose.setContent { MaterialTheme {
             EditTripDialog(trip,emptyList(),emptyList(),VehicleState(listOf(updated),updated.id),{}, { saved=it })
         } }
-        compose.onNodeWithText("12.3").performScrollTo().performTextReplacement("14.567")
-        compose.onNodeWithText("0.43").performScrollTo().performTextReplacement("0.5")
+        compose.onNodeWithText("12,3").performScrollTo().performTextReplacement("14.567")
+        compose.onNodeWithText("0,43").performScrollTo().performTextReplacement("0.5")
         compose.onNodeWithText("Shrani").performClick()
         compose.runOnIdle {
             val result=requireNotNull(saved)

@@ -2,7 +2,7 @@
 
 Native Android aplikacija za beleženje službenih voženj, dejansko GPS kilometrino, stroške in poročila.
 
-## Kilometrina 1.1.6
+## Kilometrina 1.1.11
 
 - uporabniško sproženo GPS beleženje dejansko prevožene poti,
 - foreground location service z vidnim obvestilom tudi pri ugasnjenem zaslonu,
@@ -28,7 +28,8 @@ Native Android aplikacija za beleženje službenih voženj, dejansko GPS kilomet
 - mesečni PDF v kompaktnem pokončnem A4 formatu in CSV obračuni brez prikaza interne postavke €/km; parkirnina in cestnina sta označeni ločeno,
 - letna statistika, top relacije in pregled po vozilih,
 - lokalni prikaz shranjene GPS trase,
-- JSON backup/restore schema v6 z združljivostjo za stare v1/v2/v3/v4/v5 backupe ter Android Auto Backup/device transfer,
+- varnostna kopija JSON v7 s podporo za stare kopije v1–v6, predogledom in možnostjo povrnitve prejšnjega stanja,
+- prenos velikih prilog in GPS-točk po delih ter podpora za Android Auto Backup in prenos na novo napravo,
 - Material 3, light/dark in Material You,
 - lokalna obdelava brez uporabniškega računa, oglasov ali analitičnega SDK-ja.
 

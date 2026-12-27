@@ -1,5 +1,8 @@
 package si.lukabencina.kilometrina.ui
 
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.net.Uri
@@ -29,16 +32,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.ChevronLeft
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.YearMonth
@@ -93,7 +99,6 @@ import si.lukabencina.kilometrina.data.Vehicle
 import si.lukabencina.kilometrina.data.VehicleState
 
 private val slLocale = Locale.forLanguageTag("sl-SI")
-private val monthFormatter = DateTimeFormatter.ofPattern("LLLL yyyy", slLocale)
 private val dateTimeFormatter = DateTimeFormatter.ofPattern("d. M. yyyy • HH:mm", slLocale)
 
 @Composable
@@ -108,6 +113,9 @@ fun TripsScreen(
     onUpdateTrip: (TripEntity) -> Unit,
     onAddManualTrip: (TripEntity) -> Unit,
     onAddAttachment: suspend (Long, String, String, ByteArray) -> Unit,
+    copyAttachment: suspend (AttachmentSummary, OutputStream) -> Unit,
+    selectedMonth: YearMonth,
+    onMonthChange: (YearMonth) -> Unit,
     onOpenExpenses: (Long) -> Unit = {},
     initialEditTripId: Long? = null,
     onInitialEditConsumed: () -> Unit = {},
@@ -116,24 +124,21 @@ fun TripsScreen(
     val context = LocalContext.current
     val routeState by detailViewModel.state.collectAsStateWithLifecycle()
     val completedTrips = remember(trips) { trips.filter { it.endTime != null } }
-    var selectedMonthValue by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
-    val selectedMonth = remember(selectedMonthValue) { YearMonth.parse(selectedMonthValue) }
     val monthTrips = remember(completedTrips, selectedMonth) {
-        completedTrips.filter {
-            val date = Instant.ofEpochMilli(it.startTime).atZone(ZoneId.systemDefault()).toLocalDate()
-            YearMonth.from(date) == selectedMonth
-        }
+        completedTrips.filter { tripMonth(it) == selectedMonth }
     }
     val businessMonthTrips = remember(monthTrips) { monthTrips.filter { it.tripKind != TripKinds.PRIVATE } }
-    val monthKm = businessMonthTrips.sumOf { it.distanceMeters } / 1000.0
-    val monthMileage = businessMonthTrips.sumOf(::tripCompensation)
-    val monthExtras = businessMonthTrips.sumOf(::tripAdditionalCosts)
-    val monthTotal = businessMonthTrips.sumOf(::tripTotalCost)
+    val summary = remember(businessMonthTrips) { ReportCalculator.summarize(businessMonthTrips) }
     var deleteCandidate by remember { mutableStateOf<TripEntity?>(null) }
-    var editCandidate by remember { mutableStateOf<TripEntity?>(null) }
-    var detailCandidate by remember { mutableStateOf<TripEntity?>(null) }
-    var showManualDialog by remember { mutableStateOf(false) }
+    // Only ids are kept, so the dialogs survive rotation and always show the current record.
+    var editTripId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var detailTripId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val editCandidate = completedTrips.firstOrNull { it.id == editTripId }
+    val detailCandidate = completedTrips.firstOrNull { it.id == detailTripId }
+    var showManualDialog by rememberSaveable { mutableStateOf(false) }
     var attachmentTripId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var exporting by remember { mutableStateOf(false) }
+    var errorTitle by remember { mutableStateOf("") }
     var attachmentError by remember { mutableStateOf<String?>(null) }
     var importingAttachment by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -141,8 +146,8 @@ fun TripsScreen(
     LaunchedEffect(initialEditTripId, completedTrips) {
         val tripId = initialEditTripId ?: return@LaunchedEffect
         completedTrips.firstOrNull { it.id == tripId }?.let { trip ->
-            selectedMonthValue = YearMonth.from(fromEpochMillis(trip.startTime)).toString()
-            editCandidate = trip
+            onMonthChange(tripMonth(trip))
+            editTripId = trip.id
             onInitialEditConsumed()
         }
     }
@@ -155,9 +160,20 @@ fun TripsScreen(
         ActivityResultContracts.CreateDocument("text/csv"),
     ) { uri ->
         if (uri != null) {
-            context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
-                it.write("\uFEFF")
-                it.write(CsvExporter.build(monthTrips))
+            scope.launch {
+                exporting = true
+                try {
+                    exportToUri(context, uri) { output ->
+                        output.write(("\uFEFF" + CsvExporter.build(monthTrips)).toByteArray(Charsets.UTF_8))
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    errorTitle = "Izvoz ni uspel"
+                    attachmentError = error.message ?: "Datoteke ni bilo mogoče shraniti."
+                } finally {
+                    exporting = false
+                }
             }
         }
     }
@@ -178,9 +194,11 @@ fun TripsScreen(
                             ?: error("Priloge ni bilo mogoče prebrati.")
                         onAddAttachment(tripId, name, mime, bytes)
                     }
+                    if (detailTripId == tripId) detailViewModel.load(tripId, force = true)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
+                    errorTitle = "Priloge ni bilo mogoče dodati"
                     attachmentError = error.message ?: "Dodajanje priloge ni uspelo."
                 } finally {
                     importingAttachment = false
@@ -189,66 +207,53 @@ fun TripsScreen(
         }
     }
 
+    fun requestAttachment(tripId: Long) {
+        if (importingAttachment) return
+        attachmentTripId = tripId
+        attachmentLauncher.launch(arrayOf("image/*", "application/pdf"))
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text("Vožnje", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-                    Text("Dotakni se vožnje za podrobnosti in GPS traso", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ScreenHeader("Vožnje") {
+                IconButton(
+                    onClick = { exportLauncher.launch("kilometrina-${selectedMonth}.csv") },
+                    enabled = monthTrips.isNotEmpty() && !exporting,
+                ) {
+                    Icon(Icons.Outlined.FileDownload, contentDescription = "Izvozi izbrani mesec")
                 }
-                Row {
-                    IconButton(onClick = { showManualDialog = true }) {
-                        Icon(Icons.Outlined.Add, contentDescription = "Dodaj vožnjo ročno")
-                    }
-                    IconButton(
-                        onClick = { exportLauncher.launch("kilometrina-${selectedMonth}.csv") },
-                        enabled = monthTrips.isNotEmpty(),
-                    ) {
-                        Icon(Icons.Outlined.FileDownload, contentDescription = "Izvozi izbrani mesec")
-                    }
+                FilledTonalButton(
+                    onClick = { showManualDialog = true },
+                    contentPadding = PaddingValues(start = 12.dp, end = 16.dp),
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Dodaj")
                 }
             }
         }
 
         item {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.extraLarge) {
-                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { selectedMonthValue = selectedMonth.minusMonths(1).toString() }) {
-                            Icon(Icons.Outlined.ChevronLeft, contentDescription = "Prejšnji mesec")
-                        }
-                        Text(
-                            selectedMonth.atDay(1).format(monthFormatter).replaceFirstChar { it.uppercase() },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        IconButton(
-                            onClick = { selectedMonthValue = selectedMonth.plusMonths(1).toString() },
-                            enabled = selectedMonth < YearMonth.now(),
-                        ) {
-                            Icon(Icons.Outlined.ChevronRight, contentDescription = "Naslednji mesec")
-                        }
-                    }
+                Column(modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MonthPicker(selectedMonth, onMonthChange)
                     Row(modifier = Modifier.fillMaxWidth()) {
-                        SummaryMetric("Službene", businessMonthTrips.size.toString(), Modifier.weight(1f))
-                        SummaryMetric("Kilometri", String.format(slLocale, "%.1f km", monthKm), Modifier.weight(1f))
-                        SummaryMetric("Kilometrina", formatMoney(monthMileage), Modifier.weight(1f))
+                        MetricText("Službene", summary.tripCount.toString(), Modifier.weight(1f))
+                        MetricText("Kilometri", formatKm(summary.distanceKm * 1000.0), Modifier.weight(1f))
+                        MetricText("Skupaj", formatMoney(summary.totalAmount), Modifier.weight(1f))
                     }
-                    HorizontalDivider()
-                    CostLine("Parkirnine in cestnine", monthExtras)
-                    CostLine("Skupaj povračilo", monthTotal, emphasized = true)
+                    val extras = summary.parkingAmount + summary.tollsAmount
+                    if (extras > 0.0) {
+                        Text(
+                            "${formatMoney(summary.mileageAmount)} kilometrina + ${formatMoney(extras)} stroški",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -258,7 +263,7 @@ fun TripsScreen(
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
                     Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("V tem mesecu še ni voženj", fontWeight = FontWeight.SemiBold)
-                        Text("Začni GPS vožnjo na domačem zaslonu ali jo dodaj ročno.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Začni GPS vožnjo na zavihku Domov ali jo dodaj ročno.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         OutlinedButton(onClick = { showManualDialog = true }) { Text("Dodaj ročno") }
                     }
                 }
@@ -268,15 +273,10 @@ fun TripsScreen(
                 TripRow(
                     trip = trip,
                     attachmentCount = attachments.count { it.tripId == trip.id },
-                    onOpen = { detailCandidate = trip },
-                    onEdit = { editCandidate = trip },
+                    onOpen = { detailTripId = trip.id },
+                    onEdit = { editTripId = trip.id },
                     onExpenses = { onOpenExpenses(trip.id) },
-                    onAttach = {
-                        if (!importingAttachment) {
-                            attachmentTripId = trip.id
-                            attachmentLauncher.launch(arrayOf("image/*", "application/pdf"))
-                        }
-                    },
+                    onAttach = { requestAttachment(trip.id) },
                     onDelete = { deleteCandidate = trip },
                 )
             }
@@ -286,7 +286,7 @@ fun TripsScreen(
     attachmentError?.let { message ->
         AlertDialog(
             onDismissRequest = { attachmentError = null },
-            title = { Text("Priloge ni bilo mogoče dodati") },
+            title = { Text(errorTitle) },
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { attachmentError = null }) { Text("Zapri") } },
         )
@@ -302,7 +302,7 @@ fun TripsScreen(
             onSave = {
                 onAddManualTrip(it)
                 showManualDialog = false
-                selectedMonthValue = YearMonth.from(fromEpochMillis(it.startTime)).toString()
+                onMonthChange(tripMonth(it))
             },
         )
     }
@@ -313,11 +313,11 @@ fun TripsScreen(
             savedPlaces = savedPlaces,
             recentLocations = recentLocations,
             vehicleState = vehicleState,
-            onDismiss = { editCandidate = null },
+            onDismiss = { editTripId = null },
             onSave = {
                 onUpdateTrip(it)
-                editCandidate = null
-                selectedMonthValue = YearMonth.from(fromEpochMillis(it.startTime)).toString()
+                editTripId = null
+                onMonthChange(tripMonth(it))
             },
         )
     }
@@ -328,8 +328,27 @@ fun TripsScreen(
             routeState = routeState,
             onDeleteAttachment = detailViewModel::deleteAttachment,
             onDismiss = {
-                detailCandidate = null
+                detailTripId = null
                 detailViewModel.clear()
+            },
+            onEdit = {
+                detailTripId = null
+                detailViewModel.clear()
+                editTripId = trip.id
+            },
+            onExpenses = { onOpenExpenses(trip.id) },
+            onAttach = { requestAttachment(trip.id) },
+            onOpenAttachment = { attachment ->
+                scope.launch {
+                    try {
+                        openAttachment(context, attachment, copyAttachment)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        errorTitle = "Priloge ni bilo mogoče odpreti"
+                        attachmentError = "Preveri, ali imaš nameščen pregledovalnik za to vrsto datoteke."
+                    }
+                }
             },
         )
     }
@@ -348,22 +367,6 @@ fun TripsScreen(
 }
 
 @Composable
-private fun SummaryMetric(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun CostLine(label: String, value: Double, emphasized: Boolean = false) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = if (emphasized) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal)
-        Text(formatMoney(value), fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium)
-    }
-}
-
-@Composable
 private fun TripRow(
     trip: TripEntity,
     attachmentCount: Int,
@@ -373,68 +376,75 @@ private fun TripRow(
     onAttach: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val extras = (trip.parkingCents.toLong() + trip.tollsCents.toLong()) / 100.0
     Surface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = MaterialTheme.shapes.large,
     ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(tripDisplayTitle(trip), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (trip.description.isNotBlank()) {
-                        Text(
-                            trip.purpose,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+        Column(modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${formatShortDay(trip.startTime)} • ${formatTime(trip.startTime)}–${trip.endTime?.let(::formatTime).orEmpty()}",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Outlined.MoreVert, contentDescription = "Možnosti vožnje")
                     }
-                    Text(
-                        "${formatDate(trip.startTime)} • ${formatTime(trip.startTime)}–${trip.endTime?.let(::formatTime).orEmpty()}",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (trip.registrationPlate.isNotBlank()) {
-                        Text(
-                            listOf(trip.vehicleName, trip.registrationPlate).filter { it.isNotBlank() }.joinToString(" • "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        fun choose(action: () -> Unit) { menuOpen = false; action() }
+                        DropdownMenuItem(
+                            text = { Text("Uredi vožnjo") },
+                            leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                            onClick = { choose(onEdit) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Dodaj prilogo") },
+                            leadingIcon = { Icon(Icons.Outlined.AttachFile, contentDescription = null) },
+                            onClick = { choose(onAttach) },
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Izbriši vožnjo") },
+                            leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+                            colors = MenuDefaults.itemColors(
+                                textColor = MaterialTheme.colorScheme.error,
+                                leadingIconColor = MaterialTheme.colorScheme.error,
+                            ),
+                            onClick = { choose(onDelete) },
                         )
                     }
                 }
-                IconButton(onClick = onAttach) {
-                    Icon(Icons.Outlined.AttachFile, contentDescription = "Dodaj prilogo")
+            }
+            Column(modifier = Modifier.padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(formatTripRoute(trip), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    listOf(trip.purpose, trip.description).filter { it.isNotBlank() }.joinToString(" • "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val details = buildList {
+                    if (trip.tripKind == TripKinds.PRIVATE) add("Zasebna")
+                    if (trip.registrationPlate.isNotBlank()) add(trip.registrationPlate)
+                    if (attachmentCount > 0) add(attachmentCountLabel(attachmentCount))
                 }
-                IconButton(onClick = onEdit) { Icon(Icons.Outlined.Edit, contentDescription = "Uredi vožnjo") }
-                IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, contentDescription = "Izbriši vožnjo") }
-            }
-            TextButton(onClick = onExpenses) { Text("Stroški") }
-            if (trip.tripKind == TripKinds.PRIVATE) {
-                Text("Zasebna vožnja", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
-            }
-            if (attachmentCount > 0) {
-                Text("$attachmentCount prilog", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            }
-            Text(
-                formatTripRoute(trip),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Route, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(formatKm(trip.distanceMeters), fontWeight = FontWeight.Medium)
+                if (details.isNotEmpty()) {
+                    Text(details.joinToString(" • "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(formatMoney(tripTotalCost(trip)), fontWeight = FontWeight.SemiBold)
-                    if (tripAdditionalCosts(trip) > 0.0) {
-                        Text(
-                            "${formatMoney(tripCompensation(trip))} + ${formatMoney(tripAdditionalCosts(trip))} stroškov",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onExpenses, contentPadding = PaddingValues(0.dp)) {
+                        Text(if (extras > 0.0) "Stroški ${formatMoney(extras)}" else "Dodaj strošek")
                     }
+                    Spacer(Modifier.weight(1f))
+                    Text(formatKm(trip.distanceMeters), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(12.dp))
+                    Text(formatMoney(tripTotalCost(trip)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -442,7 +452,7 @@ private fun TripRow(
 }
 
 @Composable
-private fun ManualTripDialog(
+internal fun ManualTripDialog(
     defaultRatePerKm: Double,
     savedPlaces: List<SavedPlace>,
     recentLocations: List<String>,
@@ -450,30 +460,35 @@ private fun ManualTripDialog(
     onDismiss: () -> Unit,
     onSave: (TripEntity) -> Unit,
 ) {
-    val now = remember { LocalDateTime.now().withSecond(0).withNano(0) }
-    var startDateTime by remember { mutableStateOf(now.minusHours(1)) }
-    var endDateTime by remember { mutableStateOf(now) }
-    var purpose by remember { mutableStateOf("Službena pot") }
-    var description by remember { mutableStateOf("") }
-    var tripKind by remember { mutableStateOf(TripKinds.BUSINESS) }
-    var startAddress by remember { mutableStateOf("") }
-    var endAddress by remember { mutableStateOf("") }
-    var routeStops by remember { mutableStateOf(emptyList<String>()) }
-    var distanceKm by remember { mutableStateOf("") }
-    var ratePerKm by remember { mutableStateOf(decimalInput(defaultRatePerKm, 2)) }
-    var parking by remember { mutableStateOf("") }
-    var tolls by remember { mutableStateOf("") }
-    var selectedVehicleId by remember { mutableStateOf(vehicleState.defaultVehicle?.id.orEmpty()) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val now = rememberSaveable { LocalDateTime.now().withSecond(0).withNano(0) }
+    var startDateTime by rememberSaveable { mutableStateOf(now.minusHours(1)) }
+    var endDateTime by rememberSaveable { mutableStateOf(now) }
+    var purpose by rememberSaveable { mutableStateOf("Službena pot") }
+    var description by rememberSaveable { mutableStateOf("") }
+    var tripKind by rememberSaveable { mutableStateOf(TripKinds.BUSINESS) }
+    var startAddress by rememberSaveable { mutableStateOf("") }
+    var endAddress by rememberSaveable { mutableStateOf("") }
+    var routeStops by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var distanceKm by rememberSaveable { mutableStateOf("") }
+    var ratePerKm by rememberSaveable { mutableStateOf(decimalInput(defaultRatePerKm, 2)) }
+    var parking by rememberSaveable { mutableStateOf("") }
+    var tolls by rememberSaveable { mutableStateOf("") }
+    var selectedVehicleId by rememberSaveable { mutableStateOf(vehicleState.defaultVehicle?.id.orEmpty()) }
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val dirty = startDateTime != now.minusHours(1) || endDateTime != now || purpose != "Službena pot" ||
+        listOf(description, startAddress, endAddress, distanceKm, parking, tolls).any { it.isNotBlank() } || routeStops.isNotEmpty()
 
     TripEditorDialog(
         title = "Dodaj vožnjo",
         confirmLabel = "Dodaj",
+        dirty = dirty,
+        errorMessage = errorMessage,
         onDismiss = onDismiss,
         onConfirm = {
             val values = validateForm(startDateTime, endDateTime, distanceKm, ratePerKm, parking, tolls)
             if (values == null) {
-                errorMessage = "Preveri čas in številčne vrednosti. Prihod mora biti po odhodu."
+                errorMessage = formError(startDateTime, endDateTime, distanceKm, ratePerKm)
                 return@TripEditorDialog
             }
             val vehicle = vehicleState.vehicles.firstOrNull { it.id == selectedVehicleId }
@@ -536,7 +551,6 @@ private fun ManualTripDialog(
             vehicles = vehicleState.vehicles,
             selectedVehicleId = selectedVehicleId,
             onVehicleSelected = { selectedVehicleId = it },
-            errorMessage = errorMessage,
         )
     }
 }
@@ -550,20 +564,20 @@ internal fun EditTripDialog(
     onDismiss: () -> Unit,
     onSave: (TripEntity) -> Unit,
 ) {
-    var startDateTime by remember(trip.id) { mutableStateOf(fromEpochMillis(trip.startTime)) }
-    var endDateTime by remember(trip.id) { mutableStateOf(fromEpochMillis(requireNotNull(trip.endTime))) }
-    var purpose by remember(trip.id) { mutableStateOf(trip.purpose) }
-    var description by remember(trip.id) { mutableStateOf(trip.description) }
-    var tripKind by remember(trip.id) { mutableStateOf(trip.tripKind) }
-    var startAddress by remember(trip.id) { mutableStateOf(trip.startAddress) }
-    var endAddress by remember(trip.id) { mutableStateOf(trip.endAddress.orEmpty()) }
-    var routeStops by remember(trip.id) { mutableStateOf(trip.routeStops()) }
-    var distanceChanged by remember(trip.id) { mutableStateOf(false) }
-    var rateChanged by remember(trip.id) { mutableStateOf(false) }
-    var distanceKm by remember(trip.id) { mutableStateOf(decimalInput(trip.distanceMeters / 1000.0, 1)) }
-    var ratePerKm by remember(trip.id) { mutableStateOf(decimalInput(trip.ratePerKm, 2)) }
-    var parking by remember(trip.id) { mutableStateOf(decimalInput(trip.parkingCents / 100.0, 2)) }
-    var tolls by remember(trip.id) { mutableStateOf(decimalInput(trip.tollsCents / 100.0, 2)) }
+    var startDateTime by rememberSaveable(trip.id) { mutableStateOf(fromEpochMillis(trip.startTime)) }
+    var endDateTime by rememberSaveable(trip.id) { mutableStateOf(fromEpochMillis(requireNotNull(trip.endTime))) }
+    var purpose by rememberSaveable(trip.id) { mutableStateOf(trip.purpose) }
+    var description by rememberSaveable(trip.id) { mutableStateOf(trip.description) }
+    var tripKind by rememberSaveable(trip.id) { mutableStateOf(trip.tripKind) }
+    var startAddress by rememberSaveable(trip.id) { mutableStateOf(trip.startAddress) }
+    var endAddress by rememberSaveable(trip.id) { mutableStateOf(trip.endAddress.orEmpty()) }
+    var routeStops by rememberSaveable(trip.id) { mutableStateOf(trip.routeStops()) }
+    var distanceChanged by rememberSaveable(trip.id) { mutableStateOf(false) }
+    var rateChanged by rememberSaveable(trip.id) { mutableStateOf(false) }
+    var distanceKm by rememberSaveable(trip.id) { mutableStateOf(decimalInput(trip.distanceMeters / 1000.0, 1)) }
+    var ratePerKm by rememberSaveable(trip.id) { mutableStateOf(decimalInput(trip.ratePerKm, 2)) }
+    var parking by rememberSaveable(trip.id) { mutableStateOf(decimalInput(trip.parkingCents / 100.0, 2)) }
+    var tolls by rememberSaveable(trip.id) { mutableStateOf(decimalInput(trip.tollsCents / 100.0, 2)) }
     val snapshotVehicle = remember(trip.id, vehicleState.vehicles) {
         if ((trip.vehicleName.isNotBlank() || trip.registrationPlate.isNotBlank()) && vehicleState.vehicles.none {
                 it.id == trip.vehicleId && it.name == trip.vehicleName && it.registrationPlate == trip.registrationPlate
@@ -576,18 +590,25 @@ internal fun EditTripDialog(
     val vehicleOptions = remember(vehicleState.vehicles, snapshotVehicle) {
         buildList { snapshotVehicle?.let(::add); addAll(vehicleState.vehicles) }.distinctBy { it.id }
     }
-    var selectedVehicleId by remember(trip.id) { mutableStateOf(snapshotVehicle?.id ?: trip.vehicleId) }
-    var vehicleChanged by remember(trip.id) { mutableStateOf(false) }
-    var errorMessage by remember(trip.id) { mutableStateOf<String?>(null) }
+    var selectedVehicleId by rememberSaveable(trip.id) { mutableStateOf(snapshotVehicle?.id ?: trip.vehicleId) }
+    var vehicleChanged by rememberSaveable(trip.id) { mutableStateOf(false) }
+    var errorMessage by rememberSaveable(trip.id) { mutableStateOf<String?>(null) }
+
+    val dirty = startDateTime != fromEpochMillis(trip.startTime) || endDateTime != fromEpochMillis(requireNotNull(trip.endTime)) ||
+        purpose != trip.purpose || description != trip.description || tripKind != trip.tripKind ||
+        startAddress != trip.startAddress || endAddress != trip.endAddress.orEmpty() || routeStops != trip.routeStops() ||
+        distanceChanged || rateChanged || vehicleChanged
 
     TripEditorDialog(
         title = "Uredi vožnjo",
         confirmLabel = "Shrani",
+        dirty = dirty,
+        errorMessage = errorMessage,
         onDismiss = onDismiss,
         onConfirm = {
             val values = validateForm(startDateTime, endDateTime, distanceKm, ratePerKm, parking, tolls)
             if (values == null) {
-                errorMessage = "Preveri čas in številčne vrednosti. Prihod mora biti po odhodu."
+                errorMessage = formError(startDateTime, endDateTime, distanceKm, ratePerKm)
                 return@TripEditorDialog
             }
             val vehicle = vehicleOptions.firstOrNull { it.id == selectedVehicleId }
@@ -649,7 +670,6 @@ internal fun EditTripDialog(
             vehicles = vehicleOptions,
             selectedVehicleId = selectedVehicleId,
             onVehicleSelected = { selectedVehicleId = it; vehicleChanged = true },
-            errorMessage = errorMessage,
         )
     }
 }
@@ -658,12 +678,27 @@ internal fun EditTripDialog(
 private fun TripEditorDialog(
     title: String,
     confirmLabel: String,
+    dirty: Boolean,
+    errorMessage: String?,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    fun requestClose() {
+        if (dirty) confirmDiscard = true else onDismiss()
+    }
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("Zavržem spremembe?") },
+            text = { Text("Vneseni podatki še niso shranjeni.") },
+            confirmButton = { Button(onClick = { confirmDiscard = false; onDismiss() }) { Text("Zavrzi") } },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Nadaljuj urejanje") } },
+        )
+    }
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::requestClose,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
@@ -692,12 +727,20 @@ private fun TripEditorDialog(
                     content()
                 }
                 HorizontalDivider()
+                errorMessage?.let {
+                    Text(
+                        it,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onDismiss) { Text("Prekliči") }
+                    TextButton(onClick = ::requestClose) { Text("Prekliči") }
                     Spacer(Modifier.width(8.dp))
                     Button(onClick = onConfirm) { Text(confirmLabel) }
                 }
@@ -739,7 +782,6 @@ private fun TripFormFields(
     vehicles: List<Vehicle>,
     selectedVehicleId: String,
     onVehicleSelected: (String) -> Unit,
-    errorMessage: String?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -875,7 +917,6 @@ private fun TripFormFields(
         if (!costsEditable) Text("Parkirnine in cestnine urejaš z gumbom Stroški pri vožnji.", style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(value = parking, readOnly = !costsEditable, onValueChange = onParkingChange, label = { Text("Parkirnina") }, suffix = { Text("€") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(value = tolls, readOnly = !costsEditable, onValueChange = onTollsChange, label = { Text("Cestnina") }, suffix = { Text("€") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(), singleLine = true)
-        errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -889,7 +930,15 @@ private fun LocationField(
     onSavedPlace: (SavedPlace) -> Unit = { onValueChange(it.address) },
 ) {
     var focused by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val visibility = remember { BringIntoViewRequester() }
+    LaunchedEffect(focused) {
+        if (focused) {
+            // Wait for the keyboard, then keep the suggestions below the field visible as well.
+            delay(400)
+            visibility.bringIntoView()
+        }
+    }
+    Column(Modifier.bringIntoViewRequester(visibility), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(
             value = value,
             onValueChange = { onValueChange(it.take(TripRouteCodec.MAX_ADDRESS_LENGTH)) },
@@ -1010,11 +1059,19 @@ private fun validateForm(
     return ValidatedTripValues(kmValue, rateValue, parkingValue, tollsValue)
 }
 
+/** Names the field to correct; called only when [validateForm] rejects the values. */
+private fun formError(start: LocalDateTime, end: LocalDateTime, distanceKm: String, ratePerKm: String): String = when {
+    !TripRules.hasValidTimeRange(toEpochMillis(start), toEpochMillis(end)) -> "Prihod mora biti po odhodu."
+    parseDecimal(distanceKm).let { it == null || !it.isFinite() || it < 0.0 } -> "Vnesi prevožene kilometre, npr. 12,5."
+    parseDecimal(ratePerKm).let { it == null || !TripRules.isValidRate(it) } -> "Postavka mora biti med 0 in 10 €/km."
+    else -> "Preveri zneska parkirnine in cestnine."
+}
+
 private fun toEpochMillis(value: LocalDateTime): Long = value.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 private fun fromEpochMillis(value: Long): LocalDateTime = Instant.ofEpochMilli(value).atZone(ZoneId.systemDefault()).toLocalDateTime()
 private fun parseDecimal(value: String): Double? = value.trim().replace(',', '.').toDoubleOrNull()
 private fun parseOptionalDecimal(value: String): Double? = if (value.isBlank()) 0.0 else parseDecimal(value)
-private fun decimalInput(value: Double, decimals: Int): String = String.format(Locale.US, "%.${decimals}f", value).trimEnd('0').trimEnd('.')
+private fun decimalInput(value: Double, decimals: Int): String = String.format(Locale.US, "%.${decimals}f", value).trimEnd('0').trimEnd('.').replace('.', ',')
 
 
 private fun attachmentDisplayName(context: android.content.Context, uri: Uri): String {

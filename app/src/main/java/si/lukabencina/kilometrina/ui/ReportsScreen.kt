@@ -45,26 +45,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import java.time.Instant
 import java.time.YearMonth
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 import si.lukabencina.kilometrina.data.AppSettings
 import si.lukabencina.kilometrina.data.AttachmentSummary
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
 import java.io.OutputStream
 import si.lukabencina.kilometrina.data.TripEntity
 import si.lukabencina.kilometrina.data.TripKinds
 
 private val reportLocale = Locale.forLanguageTag("sl-SI")
-private val reportMonthFormatter = DateTimeFormatter.ofPattern("LLLL yyyy", reportLocale)
 
 @Composable
 fun ReportsScreen(
@@ -72,29 +65,24 @@ fun ReportsScreen(
     settings: AppSettings,
     attachments: List<AttachmentSummary>,
     copyAttachment: suspend (AttachmentSummary, OutputStream) -> Unit,
+    selectedMonth: YearMonth,
+    onMonthChange: (YearMonth) -> Unit,
     expenses: List<si.lukabencina.kilometrina.data.ExpenseEntity> = emptyList(),
     loadPackageSnapshot: (suspend () -> si.lukabencina.kilometrina.data.ReportExportSnapshot)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var exporting by remember { mutableStateOf(false) }
+    var savedFile by remember { mutableStateOf<String?>(null) }
     var exportError by remember { mutableStateOf<String?>(null) }
 
-    fun export(uri: Uri, write: suspend (OutputStream) -> Unit) {
+    fun export(uri: Uri, label: String, write: suspend (OutputStream) -> Unit) {
         scope.launch {
             exporting = true
+            savedFile = null
             try {
-                withContext(Dispatchers.IO) {
-                    val temporary = File.createTempFile("report-", ".tmp", context.cacheDir)
-                    try {
-                        temporary.outputStream().use { write(it) }
-                        context.contentResolver.openOutputStream(uri, "w")?.use { output ->
-                            temporary.inputStream().use { it.copyTo(output) }
-                        } ?: error("Datoteke ni bilo mogoče odpreti za zapis.")
-                    } finally {
-                        temporary.delete()
-                    }
-                }
+                exportToUri(context, uri, write)
+                savedFile = label
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -104,15 +92,12 @@ fun ReportsScreen(
             }
         }
     }
-    var selectedMonthValue by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     var selectedStatsYear by rememberSaveable { mutableIntStateOf(YearMonth.now().year) }
-    val selectedMonth = remember(selectedMonthValue) { YearMonth.parse(selectedMonthValue) }
     val completedTrips = remember(trips) { trips.filter { it.endTime != null } }
     val monthTrips = remember(completedTrips, selectedMonth) {
         completedTrips.filter {
             if (it.tripKind == TripKinds.PRIVATE) return@filter false
-            val date = Instant.ofEpochMilli(it.startTime).atZone(ZoneId.systemDefault()).toLocalDate()
-            YearMonth.from(date) == selectedMonth
+            tripMonth(it) == selectedMonth
         }
     }
     val summary = remember(monthTrips) { ReportCalculator.summarize(monthTrips) }
@@ -130,7 +115,7 @@ fun ReportsScreen(
         ActivityResultContracts.CreateDocument("text/csv"),
     ) { uri ->
         if (uri != null) {
-            export(uri) { output ->
+            export(uri, "CSV za ${formatMonth(selectedMonth).lowercase()} je shranjen.") { output ->
                 output.write("\uFEFF".toByteArray(Charsets.UTF_8))
                 output.write(CsvExporter.build(monthTrips, selectedMonth, settings).toByteArray(Charsets.UTF_8))
             }
@@ -141,7 +126,7 @@ fun ReportsScreen(
         ActivityResultContracts.CreateDocument("application/pdf"),
     ) { uri ->
         if (uri != null) {
-            export(uri) { output ->
+            export(uri, "PDF za ${formatMonth(selectedMonth).lowercase()} je shranjen.") { output ->
                 PdfReportExporter.write(output, monthTrips, selectedMonth, settings)
             }
         }
@@ -151,7 +136,7 @@ fun ReportsScreen(
         ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri ->
         if (uri != null) {
-            export(uri) { output ->
+            export(uri, "Paket za ${formatMonth(selectedMonth).lowercase()} je shranjen.") { output ->
                 val snapshot = loadPackageSnapshot?.invoke()
                 MonthPackageExporter.writeFromRepository(output, snapshot?.trips ?: trips, selectedMonth, settings,
                     snapshot?.attachments ?: attachments, copyAttachment, snapshot?.expenses ?: expenses)
@@ -170,112 +155,73 @@ fun ReportsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Poročila in statistika", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-                Text("Pregled leta in mesečni obračuni za oddajo", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        item { ScreenHeader("Poročila") }
 
-        item {
-            YearStatisticsCard(
-                statistics = yearStats,
-                onPreviousYear = { selectedStatsYear -= 1 },
-                onNextYear = { selectedStatsYear += 1 },
-                nextEnabled = selectedStatsYear < YearMonth.now().year,
-            )
-        }
-
-        if (yearStats.topRoutes.isNotEmpty()) {
-            item {
-                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
-                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Najpogostejše relacije", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        yearStats.topRoutes.forEachIndexed { index, route ->
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("${index + 1}. ${route.route}", fontWeight = FontWeight.Medium)
-                                    Text(
-                                        "${route.tripCount} voženj • ${String.format(reportLocale, "%.1f km", route.distanceKm)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Text(formatMoney(route.totalAmount), fontWeight = FontWeight.Medium)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (yearStats.vehicles.isNotEmpty()) {
-            item {
-                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
-                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Po vozilih", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        yearStats.vehicles.forEach { vehicle ->
-                            ReportProfileLine(
-                                vehicle.vehicle,
-                                "${String.format(reportLocale, "%.1f km", vehicle.distanceKm)} • ${formatMoney(vehicle.totalAmount)}",
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Text("Mesečni obračun", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        }
-
+        // The monthly report is the usual task here; yearly statistics follow below.
         item {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.extraLarge) {
-                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { selectedMonthValue = selectedMonth.minusMonths(1).toString() }) {
-                            Icon(Icons.Outlined.ChevronLeft, contentDescription = "Prejšnji mesec")
-                        }
-                        Text(
-                            selectedMonth.atDay(1).format(reportMonthFormatter).replaceFirstChar { it.uppercase() },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        IconButton(
-                            onClick = { selectedMonthValue = selectedMonth.plusMonths(1).toString() },
-                            enabled = selectedMonth < YearMonth.now(),
-                        ) {
-                            Icon(Icons.Outlined.ChevronRight, contentDescription = "Naslednji mesec")
-                        }
-                    }
-
+                Column(modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MonthPicker(selectedMonth) { savedFile = null; onMonthChange(it) }
                     Row(modifier = Modifier.fillMaxWidth()) {
-                        ReportMetric("Vožnje", summary.tripCount.toString(), Modifier.weight(1f))
-                        ReportMetric("Kilometri", String.format(reportLocale, "%.1f km", summary.distanceKm), Modifier.weight(1f))
-                        ReportMetric("Kilometrina", formatMoney(summary.mileageAmount), Modifier.weight(1f))
+                        MetricText("Vožnje", summary.tripCount.toString(), Modifier.weight(1f))
+                        MetricText("Kilometri", String.format(reportLocale, "%.1f km", summary.distanceKm), Modifier.weight(1f))
+                        MetricText("Kilometrina", formatMoney(summary.mileageAmount), Modifier.weight(1f))
                     }
                     HorizontalDivider()
-                    ReportCostLine("Parkirnine", summary.parkingAmount)
-                    ReportCostLine("Cestnine", summary.tollsAmount)
-                    ReportCostLine("Skupaj povračilo", summary.totalAmount, emphasized = true)
+                    CostLine("Parkirnine", summary.parkingAmount)
+                    CostLine("Cestnine", summary.tollsAmount)
+                    CostLine("Skupaj povračilo", summary.totalAmount, emphasized = true)
+
+                    Button(
+                        onClick = { packageLauncher.launch("kilometrina-${selectedMonth}-oddaja.zip") },
+                        enabled = monthTrips.isNotEmpty() && !exporting,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = MaterialTheme.shapes.large,
+                    ) {
+                        Icon(Icons.Outlined.Archive, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (exporting) "Pripravljam …" else "Oddaj mesec")
+                    }
+                    Text(
+                        if (monthTrips.isEmpty()) "V izbranem mesecu še ni zaključenih službenih voženj."
+                        else savedFile ?: "Paket ZIP vsebuje PDF, CSV in vse priloge.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (savedFile != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { pdfLauncher.launch("kilometrina-${selectedMonth}.pdf") },
+                            enabled = monthTrips.isNotEmpty() && !exporting,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.Description, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("PDF")
+                        }
+                        OutlinedButton(
+                            onClick = { csvLauncher.launch("kilometrina-${selectedMonth}.csv") },
+                            enabled = monthTrips.isNotEmpty() && !exporting,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.TableChart, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("CSV")
+                        }
+                    }
                 }
             }
         }
 
         item {
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Podatki na poročilu", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    ReportProfileLine("Voznik", settings.driverName)
-                    ReportProfileLine("Podjetje", settings.companyName)
-                    ReportProfileLine("Vozila", monthVehicles.joinToString(", "))
+                    InfoLine("Voznik", settings.driverName)
+                    InfoLine("Podjetje", settings.companyName)
+                    InfoLine("Vozila", monthVehicles.joinToString("\n"))
                     if (settings.driverName.isBlank()) {
                         Text(
                             "V Nastavitvah dopolni ime voznika.",
@@ -295,40 +241,48 @@ fun ReportsScreen(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = { packageLauncher.launch("kilometrina-${selectedMonth}-oddaja.zip") },
-                    enabled = monthTrips.isNotEmpty() && !exporting,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Outlined.Archive, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Oddaj mesec – PDF + CSV + priloge")
-                }
-                OutlinedButton(
-                    onClick = { pdfLauncher.launch("kilometrina-${selectedMonth}.pdf") },
-                    enabled = monthTrips.isNotEmpty() && !exporting,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Outlined.Description, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Shrani PDF poročilo")
-                }
-                OutlinedButton(
-                    onClick = { csvLauncher.launch("kilometrina-${selectedMonth}.csv") },
-                    enabled = monthTrips.isNotEmpty() && !exporting,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Outlined.TableChart, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Shrani CSV za Excel")
-                }
-                if (monthTrips.isEmpty()) {
-                    Text(
-                        "V izbranem mesecu še ni zaključenih voženj.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+            Text("Letni pregled", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        }
+
+        item {
+            YearStatisticsCard(
+                statistics = yearStats,
+                onPreviousYear = { selectedStatsYear -= 1 },
+                onNextYear = { selectedStatsYear += 1 },
+                nextEnabled = selectedStatsYear < YearMonth.now().year,
+            )
+        }
+
+        if (yearStats.topRoutes.isNotEmpty()) {
+            item {
+                StatisticsList("Najpogostejše relacije", yearStats.topRoutes.map {
+                    Triple(it.route, "${tripCountLabel(it.tripCount)} • ${formatKm(it.distanceKm * 1000.0)}", it.totalAmount)
+                })
+            }
+        }
+
+        if (yearStats.vehicles.isNotEmpty()) {
+            item {
+                StatisticsList("Po vozilih", yearStats.vehicles.map {
+                    Triple(it.vehicle, "${tripCountLabel(it.tripCount)} • ${formatKm(it.distanceKm * 1000.0)}", it.totalAmount)
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatisticsList(title: String, rows: List<Triple<String, String, Double>>) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            rows.forEach { (name, detail, amount) ->
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(name, fontWeight = FontWeight.Medium)
+                        Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(formatMoney(amount), fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -344,7 +298,7 @@ private fun YearStatisticsCard(
 ) {
     val maxKm = statistics.months.maxOfOrNull { it.distanceKm }?.coerceAtLeast(1.0) ?: 1.0
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.extraLarge) {
-        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -360,9 +314,9 @@ private fun YearStatisticsCard(
             }
 
             Row(modifier = Modifier.fillMaxWidth()) {
-                ReportMetric("Vožnje", statistics.tripCount.toString(), Modifier.weight(1f))
-                ReportMetric("Kilometri", String.format(reportLocale, "%.0f km", statistics.distanceKm), Modifier.weight(1f))
-                ReportMetric("Skupaj", formatMoney(statistics.totalAmount), Modifier.weight(1f))
+                MetricText("Vožnje", statistics.tripCount.toString(), Modifier.weight(1f))
+                MetricText("Kilometri", String.format(reportLocale, "%.0f km", statistics.distanceKm), Modifier.weight(1f))
+                MetricText("Skupaj", formatMoney(statistics.totalAmount), Modifier.weight(1f))
             }
 
             HorizontalDivider()
@@ -398,37 +352,9 @@ private fun YearStatisticsCard(
                 }
             }
 
-            ReportCostLine("Kilometrina", statistics.mileageAmount)
-            ReportCostLine("Dodatni stroški", statistics.additionalCosts)
-            ReportCostLine("Skupaj leto", statistics.totalAmount, emphasized = true)
+            CostLine("Kilometrina", statistics.mileageAmount)
+            CostLine("Dodatni stroški", statistics.additionalCosts)
+            CostLine("Skupaj leto", statistics.totalAmount, emphasized = true)
         }
-    }
-}
-
-@Composable
-private fun ReportMetric(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun ReportCostLine(label: String, value: Double, emphasized: Boolean = false) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(
-            label,
-            color = if (emphasized) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
-        )
-        Text(formatMoney(value), fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun ReportProfileLine(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value.ifBlank { "—" }, fontWeight = FontWeight.Medium)
     }
 }

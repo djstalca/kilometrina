@@ -2,6 +2,8 @@ package si.lukabencina.kilometrina.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -46,7 +48,6 @@ fun BackupScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var pendingRestore by remember { mutableStateOf<Uri?>(null) }
     var lastCrash by remember { mutableStateOf(LocalCrashReporter.lastCrash(context)) }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -55,32 +56,29 @@ fun BackupScreen(
 
     val restoreLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
-    ) { uri -> if (uri != null) pendingRestore = uri }
+    ) { uri -> if (uri != null) viewModel.previewFrom(uri) }
 
-    val actionsEnabled = !state.working && !hasActiveTrip
+    val actionsEnabled = !state.working && !hasActiveTrip && state.preview == null
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Podatki", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-                Text("Varnostna kopija, zasebnost in diagnostika", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            ScreenHeader("Podatki")
         }
 
         item {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.extraLarge) {
-                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Lokalni podatki", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     DataLine("Zaključene vožnje", tripCount.toString())
                     DataLine("Priljubljene lokacije", savedPlaceCount.toString())
                     DataLine("Priloge", attachmentCount.toString())
                     HorizontalDivider()
                     Text(
-                        "Backup vključuje tudi nastavitve, vozila, podatke za poročila, surove GPS točke in dodane priloge posameznih voženj.",
+                        "Kopija vključuje vožnje, GPS točke, stroške, račune, priloge, lokacije, vozila in nastavitve.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -100,7 +98,7 @@ fun BackupScreen(
             }
         }
 
-        state.message?.let { message ->
+        state.message?.takeUnless { state.working }?.let { message ->
             item {
                 Surface(
                     color = if (state.isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
@@ -135,12 +133,18 @@ fun BackupScreen(
                 ) {
                     Text("Obnovi iz varnostne kopije")
                 }
+                if (state.hasPrevious) {
+                    OutlinedButton(onClick = viewModel::previewPrevious, enabled = actionsEnabled,
+                        modifier = Modifier.fillMaxWidth()) { Text("Vrni podatke pred zadnjo obnovitvijo") }
+                    Text("Prejšnja kopija je shranjena samo v aplikaciji na tej napravi. Odstranitev aplikacije jo izbriše.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
 
         item {
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Zasebnost", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
                         "GPS lokacije, relacije, vozila in obračuni se obdelujejo lokalno. Aplikacija nima oglasov, analitike ali uporabniškega računa in podatkov ne pošilja razvijalcu.",
@@ -160,7 +164,7 @@ fun BackupScreen(
 
         item {
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Samodejni Android backup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
                         "Aplikacija dovoljuje Android Auto Backup in prenos podatkov na nov telefon za lokalno bazo ter nastavitve. Ročni JSON backup ostaja priporočljiv pred večjimi spremembami ali menjavo telefona.",
@@ -173,7 +177,7 @@ fun BackupScreen(
         lastCrash?.let { crash ->
             item {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.extraLarge) {
-                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Zadnja nepričakovana napaka", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
                             crash.lineSequence().take(5).joinToString("\n"),
@@ -200,21 +204,34 @@ fun BackupScreen(
         }
     }
 
-    pendingRestore?.let { uri ->
+    if (state.working) {
+        AlertDialog(onDismissRequest = {}, title = { Text("Podatki") },
+            text = { Text(state.message.orEmpty()) }, confirmButton = {})
+    }
+
+    state.preview?.let { preview ->
         AlertDialog(
-            onDismissRequest = { pendingRestore = null },
+            onDismissRequest = viewModel::cancelPreview,
             title = { Text("Obnovim varnostno kopijo?") },
             text = {
-                Text("Obstoječe vožnje, GPS točke, priloge, priljubljene lokacije, vozila in nastavitve bodo zamenjane s podatki iz izbrane kopije. Dejanja brez druge varnostne kopije ni mogoče razveljaviti.")
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (preview.generatedAt > 0) Text("Kopija z dne ${formatDate(preview.generatedAt)} ob ${formatTime(preview.generatedAt)}")
+                    DataLine("Vožnje", preview.tripCount.toString())
+                    DataLine("GPS točke", preview.pointCount.toString())
+                    DataLine("Stroški", preview.expenseCount.toString())
+                    DataLine("Priloge", preview.attachmentCount.toString())
+                    DataLine("Lokacije", preview.savedPlaceCount.toString())
+                    DataLine("Vozila", preview.vehicleCount.toString())
+                    HorizontalDivider()
+                    Text("Kopija bo zamenjala vse trenutne podatke in nastavitve. Trenutno: ${tripCountLabel(tripCount)}.")
+                    Text("Pred zamenjavo bo aplikacija shranila trenutno stanje. Vrneš ga lahko na zavihku Podatki do naslednje obnovitve.")
+                }
             },
             confirmButton = {
-                Button(onClick = {
-                    pendingRestore = null
-                    viewModel.restoreFrom(uri)
-                }) { Text("Obnovi podatke") }
+                Button(onClick = viewModel::confirmRestore, enabled = !hasActiveTrip) { Text("Obnovi podatke") }
             },
             dismissButton = {
-                TextButton(onClick = { pendingRestore = null }) { Text("Prekliči") }
+                TextButton(onClick = viewModel::cancelPreview) { Text("Prekliči") }
             },
         )
     }

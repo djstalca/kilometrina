@@ -7,12 +7,12 @@ import java.util.Base64
 private const val BACKUP_FORMAT = "kilometrina-backup"
 private const val BACKUP_SCHEMA_VERSION = 7
 private const val MIN_SUPPORTED_SCHEMA_VERSION = 1
-private const val MAX_TRIPS = 50_000
-private const val MAX_POINTS = 750_000
-private const val MAX_PLACES = 2_000
-private const val MAX_VEHICLES = 100
-private const val MAX_ATTACHMENTS = 5_000
-private const val MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+internal const val MAX_TRIPS = 50_000
+internal const val MAX_POINTS = 750_000
+internal const val MAX_PLACES = 2_000
+internal const val MAX_VEHICLES = 100
+internal const val MAX_ATTACHMENTS = 5_000
+internal const val MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
 data class BackupData(
     val generatedAt: Long,
@@ -26,8 +26,9 @@ data class BackupData(
 )
 
 object BackupCodec {
-    fun encode(data: BackupData): String {
-        val root = JSONObject()
+    fun encode(data: BackupData): String = toJson(data).toString(2)
+
+    internal fun toJson(data: BackupData): JSONObject = JSONObject()
             .put("format", BACKUP_FORMAT)
             .put("schemaVersion", BACKUP_SCHEMA_VERSION)
             .put("generatedAt", data.generatedAt)
@@ -38,12 +39,10 @@ object BackupCodec {
             .put("points", JSONArray().apply { data.points.forEach { put(pointToJson(it)) } })
             .put("attachments", JSONArray().apply { data.attachments.forEach { put(attachmentToJson(it)) } })
             .put("expenses", JSONArray().apply { data.expenses.forEach { put(expenseToJson(it)) } })
-        return root.toString(2)
-    }
 
-    fun decode(raw: String): BackupData {
-        require(raw.length <= 128 * 1024 * 1024) { "Varnostna kopija je prevelika." }
-        val root = JSONObject(raw)
+    fun decode(raw: String): BackupData = decode(JSONObject(raw))
+
+    internal fun decode(root: JSONObject): BackupData {
         require(root.optString("format") == BACKUP_FORMAT) { "Datoteka ni varnostna kopija aplikacije Kilometrina." }
         val schema = root.optInt("schemaVersion", -1)
         require(schema in MIN_SUPPORTED_SCHEMA_VERSION..BACKUP_SCHEMA_VERSION) { "Ta verzija varnostne kopije ni podprta." }
@@ -77,15 +76,13 @@ object BackupCodec {
                 } else trip
             }
         val points = List(pointsArray.length()) { pointFromJson(pointsArray.getJSONObject(it)) }
-        val places = List(placesArray.length()) { placeFromJson(placesArray.getJSONObject(it)) }
+        val places = repairProdentPair(List(placesArray.length()) { placeFromJson(placesArray.getJSONObject(it)) })
         val attachments = List(attachmentsArray.length()) { attachmentFromJson(attachmentsArray.getJSONObject(it)) }
         val expenses = if (schema >= 7) {
             val array = root.getJSONArray("expenses")
             require(array.length() <= 100_000) { "Preveč stroškov v varnostni kopiji." }
             List(array.length()) { expenseFromJson(array.getJSONObject(it)) }
         } else ExpenseRules.legacy(trips)
-        validate(settings, trips, points, places, vehicles, attachments)
-        validateExpenses(trips, attachments, expenses)
 
         return BackupData(
             generatedAt = root.optLong("generatedAt", 0L),
@@ -96,7 +93,16 @@ object BackupCodec {
             points = points,
             attachments = attachments,
             expenses = expenses,
-        )
+        ).also(::validateData)
+    }
+
+    internal fun validateData(data: BackupData) = with(data) {
+        require(trips.size <= MAX_TRIPS && points.size <= MAX_POINTS && savedPlaces.size <= MAX_PLACES &&
+            vehicles.vehicles.size <= MAX_VEHICLES && attachments.size <= MAX_ATTACHMENTS && expenses.size <= 100_000) {
+            "Preveč zapisov za varnostno kopijo."
+        }
+        validate(settings, trips, points, savedPlaces, vehicles, attachments)
+        validateExpenses(trips, attachments, expenses)
     }
 
     private fun expenseToJson(value: ExpenseEntity) = JSONObject()
@@ -142,7 +148,7 @@ object BackupCodec {
         val vehicleIds = vehicles.vehicles.map { it.id }
         require(vehicleIds.all { it.isNotBlank() } && vehicleIds.toSet().size == vehicleIds.size) { "Neveljavni ID-ji vozil." }
         vehicles.vehicles.forEach { vehicle ->
-            require(vehicle.name.isNotBlank() && vehicle.name.length <= 80) { "Neveljavno ime vozila." }
+            require(vehicle.name.isNotBlank() && vehicle.name.length <= 100) { "Neveljavno ime vozila." }
             require(vehicle.registrationPlate.isNotBlank() && vehicle.registrationPlate.length <= 24) { "Neveljavna registracija vozila." }
         }
         require(vehicles.defaultVehicleId.isBlank() || vehicles.defaultVehicleId in vehicleIds) { "Privzeto vozilo v backupu ne obstaja." }
@@ -165,7 +171,7 @@ object BackupCodec {
             val routeStops = TripRouteCodec.decode(trip.routeStopsJson)
             require(routeStops.size <= TripRouteCodec.MAX_STOPS && routeStops.all { it.length <= TripRouteCodec.MAX_ADDRESS_LENGTH }) { "Neveljavni postanki v vožnji." }
             require(trip.routeDetectionVersion in 0..1) { "Neveljavna verzija zaznave relacije." }
-            require(trip.vehicleId.length <= 100 && trip.vehicleName.length <= 80 && trip.registrationPlate.length <= 24) { "Neveljavni podatki vozila v vožnji." }
+            require(trip.vehicleId.length <= 100 && trip.vehicleName.length <= 100 && trip.registrationPlate.length <= 24) { "Neveljavni podatki vozila v vožnji." }
             require(trip.tripKind == TripKinds.BUSINESS || trip.tripKind == TripKinds.PRIVATE) { "Neveljavna vrsta vožnje." }
             require(trip.gpsQuality.length <= 20 && trip.gpsWarning.length <= 300 && trip.calendarTitle.length <= 120) { "Neveljavni dodatni podatki vožnje." }
         }
@@ -173,12 +179,7 @@ object BackupCodec {
         val validTripIds = tripIds.toSet()
         val pointIds = points.map { it.id }
         require(pointIds.all { it > 0L } && pointIds.toSet().size == pointIds.size) { "Neveljavni ID-ji GPS točk." }
-        points.forEach { point ->
-            require(point.tripId in validTripIds) { "GPS točka nima pripadajoče vožnje." }
-            require(validLat(point.lat) && validLon(point.lon)) { "Neveljavna GPS točka." }
-            require(point.accuracyMeters.isFinite() && point.accuracyMeters >= 0f) { "Neveljavna natančnost GPS točke." }
-            require(point.segmentMeters.isFinite() && point.segmentMeters >= 0.0) { "Neveljaven GPS odsek." }
-        }
+        points.forEach { validatePoint(it, validTripIds) }
 
         val placeIds = places.map { it.id }
         require(placeIds.all { it.isNotBlank() } && placeIds.toSet().size == placeIds.size) { "Neveljavni ID-ji lokacij." }
@@ -199,6 +200,13 @@ object BackupCodec {
             require(place.lon == null || validLon(place.lon)) { "Neveljavna dolžina priljubljene lokacije." }
             require(place.matchRadiusMeters in 100..1500) { "Neveljaven radij priljubljene lokacije." }
         }
+    }
+
+    internal fun validatePoint(point: LocationPointEntity, validTripIds: Set<Long>? = null) {
+        require(point.id > 0 && point.tripId > 0 && (validTripIds == null || point.tripId in validTripIds)) { "Neveljavna povezava GPS točke." }
+        require(validLat(point.lat) && validLon(point.lon)) { "Neveljavna GPS točka." }
+        require(point.accuracyMeters.isFinite() && point.accuracyMeters >= 0f) { "Neveljavna natančnost GPS točke." }
+        require(point.segmentMeters.isFinite() && point.segmentMeters >= 0.0) { "Neveljaven GPS odsek." }
     }
 
     private fun legacyVehicleState(settings: AppSettings): VehicleState {
@@ -326,7 +334,7 @@ object BackupCodec {
         vehicleId = obj.optString("vehicleId", ""),
         vehicleName = obj.optString("vehicleName", ""),
         registrationPlate = obj.optString("registrationPlate", ""),
-        tripKind = obj.optString("tripKind", TripKinds.BUSINESS).takeIf { it == TripKinds.BUSINESS || it == TripKinds.PRIVATE } ?: TripKinds.BUSINESS,
+        tripKind = if (obj.has("tripKind")) obj.getString("tripKind").uppercase() else TripKinds.BUSINESS,
         gpsQuality = obj.optString("gpsQuality", GpsQuality.UNKNOWN),
         gpsWarning = obj.optString("gpsWarning", ""),
         calendarEventId = obj.nullableLong("calendarEventId"),
@@ -369,7 +377,7 @@ object BackupCodec {
         )
     }
 
-    private fun pointToJson(value: LocationPointEntity) = JSONObject()
+    internal fun pointToJson(value: LocationPointEntity) = JSONObject()
         .put("id", value.id)
         .put("tripId", value.tripId)
         .put("timestamp", value.timestamp)
@@ -378,7 +386,7 @@ object BackupCodec {
         .put("accuracyMeters", value.accuracyMeters.toDouble())
         .put("segmentMeters", value.segmentMeters)
 
-    private fun pointFromJson(obj: JSONObject) = LocationPointEntity(
+    internal fun pointFromJson(obj: JSONObject) = LocationPointEntity(
         id = obj.getLong("id"),
         tripId = obj.getLong("tripId"),
         timestamp = obj.getLong("timestamp"),

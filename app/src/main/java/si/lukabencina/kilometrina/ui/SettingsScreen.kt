@@ -123,13 +123,10 @@ fun SettingsScreen(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Nastavitve", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-            Text("Obračun, avtomatizacija, vozila in hitre lokacije", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        ScreenHeader("Nastavitve")
 
         SettingsCard("Obračun in poročila") {
             OutlinedTextField(
@@ -230,7 +227,6 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                IconButton(onClick = { showNewVehicleDialog = true }) { Icon(Icons.Outlined.Add, contentDescription = "Dodaj vozilo") }
             }
             if (vehicleState.vehicles.isEmpty()) {
                 Text("Dodaj vozilo, da bo registracija pravilno zapisana v novih vožnjah in poročilih.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -266,7 +262,6 @@ fun SettingsScreen(
         SettingsCard("Priljubljene lokacije") {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Stranke, pisarna, dom in druge pogoste točke.", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                IconButton(onClick = { showNewPlaceDialog = true }) { Icon(Icons.Outlined.Add, contentDescription = "Dodaj priljubljeno lokacijo") }
             }
             savedPlaces.forEach { place ->
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large) {
@@ -347,7 +342,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.extraLarge) {
-        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             content()
         }
@@ -369,7 +364,7 @@ private fun VehicleDialog(
         title = { Text(if (vehicle == null) "Novo vozilo" else "Uredi vozilo") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it.take(80) }, label = { Text("Vozilo") }, placeholder = { Text("npr. VW Passat") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = name, onValueChange = { name = it.take(100) }, label = { Text("Vozilo") }, placeholder = { Text("npr. VW Passat") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(value = registration, onValueChange = { registration = it.uppercase().take(24) }, label = { Text("Registrska oznaka") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Privzeto vozilo")
@@ -449,7 +444,7 @@ private fun SavedPlaceDialog(place: SavedPlace?, onDismiss: () -> Unit, onSave: 
 @Composable
 private fun InfoCard(icon: @Composable () -> Unit, title: String, text: String) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             icon()
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -40,14 +40,32 @@ data class SavedPlaceMatch(
     val distanceMeters: Double,
 )
 
+internal val defaultProdent = SavedPlace(
+    id = "builtin-prodent", name = "Prodent", address = "Zvezna ulica 2A, 1000 Ljubljana", matchRadiusMeters = 150,
+)
+
+internal fun List<SavedPlace>.hasProdent() = any {
+    it.id == defaultProdent.id || it.name.equals(defaultProdent.name, true) ||
+        it.address.contains("Zvezna ulica 2A", true)
+}
+
+// Older restores could append the stock record after the owner changed its name and address.
+// Keep both places. Repair only that known pair, leaving unrelated duplicate IDs for validation.
+internal fun repairProdentPair(places: List<SavedPlace>): List<SavedPlace> {
+    val pair = places.filter { it.id == defaultProdent.id }
+    if (pair.size != 2) return places
+    val stock = pair.singleOrNull { it.name == defaultProdent.name && it.address == defaultProdent.address &&
+        it.defaultPurpose.isEmpty() && it.matchRadiusMeters == defaultProdent.matchRadiusMeters } ?: return places
+    val id = generateSequence("prodent-restored") { it + "-" }.first { candidate -> places.none { it.id == candidate } }
+    return places.map { if (it === stock) it.copy(id = id) else it }
+}
+
 class SavedPlaceRepository(private val context: Context) {
     private val placesKey = stringSetPreferencesKey("places")
     private val defaultsSeededKey = booleanPreferencesKey("defaults_seeded_v1")
 
     val places: Flow<List<SavedPlace>> = context.savedPlacesDataStore.data.map { prefs ->
-        prefs[placesKey]
-            .orEmpty()
-            .mapNotNull(SavedPlaceCodec::decode)
+        repairProdentPair(prefs[placesKey].orEmpty().mapNotNull(SavedPlaceCodec::decode))
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
 
@@ -83,37 +101,28 @@ class SavedPlaceRepository(private val context: Context) {
     }
 
     suspend fun resolveMissingCoordinates() {
-        val current = places.first()
-        val missing = current.filterNot { it.hasCoordinates }
-        if (missing.isEmpty()) return
-        val resolved = current.map { place ->
-            if (place.hasCoordinates) place else resolveCoordinates(place)
+        val resolved = places.first().filterNot { it.hasCoordinates }.mapNotNull { original ->
+            resolveCoordinates(original).takeIf { it.hasCoordinates }?.let { original to it }
+        }.toMap()
+        if (resolved.isEmpty()) return
+        context.savedPlacesDataStore.edit { prefs ->
+            // Geocoding may finish after an edit or restore. Never replay a stale list.
+            prefs[placesKey] = prefs[placesKey].orEmpty().map { encoded ->
+                val place = SavedPlaceCodec.decode(encoded)
+                resolved[place]?.let(SavedPlaceCodec::encode) ?: encoded
+            }.toSet()
         }
-        replaceAll(resolved)
     }
 
     suspend fun seedDefaultPlacesIfNeeded(force: Boolean = false) {
-        val snapshot = context.savedPlacesDataStore.data.first()
-        if (!force && snapshot[defaultsSeededKey] == true) return
-
-        val current = snapshot[placesKey].orEmpty().mapNotNull(SavedPlaceCodec::decode).toMutableList()
-        val alreadyHasProdent = current.any { place ->
-            place.name.equals("Prodent", ignoreCase = true) ||
-                place.address.contains("Zvezna ulica 2A", ignoreCase = true)
-        }
-        if (!alreadyHasProdent) {
-            current += resolveCoordinates(
-                SavedPlace(
-                    id = "builtin-prodent",
-                    name = "Prodent",
-                    address = "Zvezna ulica 2A, 1000 Ljubljana",
-                    matchRadiusMeters = 150,
-                ),
-            )
-        }
-
         context.savedPlacesDataStore.edit { prefs ->
-            prefs[placesKey] = current.map(SavedPlaceCodec::encode).toSet()
+            val old = prefs[placesKey].orEmpty().mapNotNull(SavedPlaceCodec::decode)
+            val current = repairProdentPair(old)
+            if (old != current) prefs[placesKey] = current.map(SavedPlaceCodec::encode).toSet()
+            if (!force && prefs[defaultsSeededKey] == true) return@edit
+            if (!current.hasProdent() && current.size < MAX_PLACES) {
+                prefs[placesKey] = prefs[placesKey].orEmpty() + SavedPlaceCodec.encode(defaultProdent)
+            }
             prefs[defaultsSeededKey] = true
         }
     }

@@ -23,6 +23,7 @@ class TripRepository(
     private val savedPlaceRepository: SavedPlaceRepository,
     private val settingsRepository: SettingsRepository,
     private val calendarSuggestionRepository: CalendarSuggestionRepository,
+    private val restoring: () -> Boolean = { false },
 ) {
     val trips: Flow<List<TripEntity>> = dao.observeTrips()
     val activeTrip: Flow<TripEntity?> = dao.observeActiveTrip()
@@ -70,9 +71,11 @@ class TripRepository(
         tripKind: String = TripKinds.BUSINESS,
     ): Long {
         require(TripRules.isValidRate(ratePerKm)) { "Neveljavna postavka kilometrine." }
+        check(!restoring()) { "Počakaj na konec obnovitve." }
         val address = smartLocationLabel(location.latitude, location.longitude)
         val timestamp = location.time.takeIf { it > 0 } ?: System.currentTimeMillis()
-        val id = dao.insertTrip(
+        check(!restoring()) { "Počakaj na konec obnovitve." }
+        return dao.startWithPoint(
             TripEntity(
                 startTime = System.currentTimeMillis(),
                 startLat = location.latitude,
@@ -86,10 +89,8 @@ class TripRepository(
                 registrationPlate = vehicle?.registrationPlate.orEmpty(),
                 tripKind = normalizeTripKind(tripKind),
             ),
-        )
-        dao.insertPoint(
             LocationPointEntity(
-                tripId = id,
+                tripId = 0,
                 timestamp = timestamp,
                 lat = location.latitude,
                 lon = location.longitude,
@@ -97,7 +98,6 @@ class TripRepository(
                 segmentMeters = 0.0,
             ),
         )
-        return id
     }
 
     suspend fun addManualTrip(trip: TripEntity): Long {
@@ -123,7 +123,7 @@ class TripRepository(
                 ratePerKm = trip.ratePerKm.coerceAtLeast(0.0),
                 tollsCents = trip.tollsCents.coerceAtLeast(0),
                 parkingCents = trip.parkingCents.coerceAtLeast(0),
-                vehicleName = trip.vehicleName.trim().take(80),
+                vehicleName = trip.vehicleName.trim().take(100),
                 registrationPlate = trip.registrationPlate.trim().uppercase().take(24),
                 tripKind = normalizeTripKind(trip.tripKind),
             ),
@@ -196,7 +196,8 @@ class TripRepository(
             matchedPlace?.name ?: reverseGeocode(it.latitude, it.longitude)
         } ?: "Lokacija ni na voljo"
         val startAddress = active.startAddress
-        val endTime = System.currentTimeMillis()
+        // A clock correction during the trip must not create a record that backups reject.
+        val endTime = System.currentTimeMillis().coerceAtLeast(active.startTime)
         val genericPurpose = active.purpose.trim().equals("Službena pot", ignoreCase = true)
         val savedPlacePurpose = matchedPlace?.defaultPurpose?.takeIf { it.isNotBlank() && genericPurpose }
         val settings = settingsRepository.settings.first()
@@ -246,7 +247,7 @@ class TripRepository(
                 ratePerKm = trip.ratePerKm.coerceAtLeast(0.0),
                 tollsCents = trip.tollsCents.coerceAtLeast(0),
                 parkingCents = trip.parkingCents.coerceAtLeast(0),
-                vehicleName = trip.vehicleName.trim().take(80),
+                vehicleName = trip.vehicleName.trim().take(100),
                 registrationPlate = trip.registrationPlate.trim().uppercase().take(24),
                 tripKind = normalizeTripKind(trip.tripKind),
             ),

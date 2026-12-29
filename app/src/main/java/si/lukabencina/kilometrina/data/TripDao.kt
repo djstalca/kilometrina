@@ -110,12 +110,29 @@ interface TripDao {
         return id
     }
     @Transaction
-    suspend fun startWithPoint(trip: TripEntity, point: LocationPointEntity): Long {
+    suspend fun startWithPoint(trip: TripEntity, point: LocationPointEntity?): Long {
         check(getActiveTrip() == null) { "Vožnja se že beleži." }
         val id = insertTrip(trip)
-        insertPoint(point.copy(tripId = id))
+        if (point != null) insertPoint(point.copy(tripId = id))
         return id
     }
+
+    @Query("""UPDATE trips SET startLat = :lat, startLon = :lon, startAddress = :label, gpsQuality = :quality
+        WHERE id = :id AND endTime IS NULL AND gpsQuality = 'WAITING'""")
+    suspend fun setDeparture(id: Long, lat: Double, lon: Double, label: String, quality: String): Int
+
+    @Transaction
+    suspend fun recordDeparture(point: LocationPointEntity, label: String, resolveAddress: Boolean): Boolean {
+        val status = if (resolveAddress) GpsQuality.RESOLVING else GpsQuality.UNKNOWN
+        if (setDeparture(point.tripId, point.lat, point.lon, label, status) != 1) return false
+        insertPoint(point.copy(segmentMeters = 0.0))
+        return true
+    }
+
+    @Query("""UPDATE trips SET startAddress = :label, gpsQuality = 'UNKNOWN'
+        WHERE id = :id AND endTime IS NULL AND gpsQuality = 'RESOLVING'
+        AND startLat = :lat AND startLon = :lon""")
+    suspend fun setDepartureLabel(id: Long, lat: Double, lon: Double, label: String)
 
     @Insert
     suspend fun insertTrip(trip: TripEntity): Long

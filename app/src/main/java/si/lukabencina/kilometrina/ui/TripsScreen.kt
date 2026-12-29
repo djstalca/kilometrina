@@ -84,6 +84,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 import si.lukabencina.kilometrina.data.AttachmentSummary
+import si.lukabencina.kilometrina.data.AppSettings
 import si.lukabencina.kilometrina.data.AttachmentInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -116,6 +117,7 @@ fun TripsScreen(
     copyAttachment: suspend (AttachmentSummary, OutputStream) -> Unit,
     selectedMonth: YearMonth,
     onMonthChange: (YearMonth) -> Unit,
+    settings: AppSettings,
     onOpenExpenses: (Long) -> Unit = {},
     initialEditTripId: Long? = null,
     onInitialEditConsumed: () -> Unit = {},
@@ -164,7 +166,7 @@ fun TripsScreen(
                 exporting = true
                 try {
                     exportToUri(context, uri) { output ->
-                        output.write(("\uFEFF" + CsvExporter.build(monthTrips)).toByteArray(Charsets.UTF_8))
+                        output.write(("\uFEFF" + CsvExporter.build(businessMonthTrips, selectedMonth, settings)).toByteArray(Charsets.UTF_8))
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -222,7 +224,7 @@ fun TripsScreen(
             ScreenHeader("Vožnje") {
                 IconButton(
                     onClick = { exportLauncher.launch("kilometrina-${selectedMonth}.csv") },
-                    enabled = monthTrips.isNotEmpty() && !exporting,
+                    enabled = businessMonthTrips.isNotEmpty() && !exporting,
                 ) {
                     Icon(Icons.Outlined.FileDownload, contentDescription = "Izvozi izbrani mesec")
                 }

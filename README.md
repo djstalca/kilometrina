@@ -2,9 +2,9 @@
 
 Native Android aplikacija za beleženje službenih voženj, dejansko GPS kilometrino, stroške in poročila.
 
-## Kilometrina 1.1.12
+## Kilometrina 1.1.13
 
-- uporabniško sproženo GPS beleženje dejansko prevožene poti,
+- takojšen začetek vožnje tudi v garaži in samodejno merjenje razdalje od prve zanesljive lokacije GPS,
 - foreground location service z vidnim obvestilom tudi pri ugasnjenem zaslonu,
 - GPS diagnostika in filtriranje slabih/skokovitih meritev,
 - ročni vnos in popravljanje voženj v večjem mobilnem urejevalniku,
@@ -21,7 +21,8 @@ Native Android aplikacija za beleženje službenih voženj, dejansko GPS kilomet
 - parkirnine in cestnine,
 - službene in zasebne vožnje; zasebne se ne vštevajo v obračun,
 - priloge računov (slike/PDF) povezane z vožnjo,
-- mesečni paket »Oddaj mesec« (PDF + CSV + priloge v ZIP),
+- »Pripravi e-pošto (PDF + Excel)« z dvema ločenima priponkama, zadevo in besedilom za izbrani mesec,
+- ločeni izvozi PDF, Excel (.xlsx) in CSV ter možnost »Shrani paket ZIP« za PDF, CSV in priloge,
 - home-screen widget in Quick Settings ploščica za hitri začetek/konec,
 - ocena kakovosti GPS zapisa po zaključeni vožnji,
 - opcijski lokalni predlog namena iz Android koledarja (privzeto izključen),

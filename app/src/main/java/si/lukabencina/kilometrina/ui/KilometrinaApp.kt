@@ -111,6 +111,7 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
                     },
                 )
                 MainTab.Trips -> TripsScreen(
+                    settings = uiState.settings,
                     trips = uiState.trips,
                     onOpenExpenses = { expenseTripId = it },
                     defaultRatePerKm = uiState.settings.ratePerKm,

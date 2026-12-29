@@ -57,6 +57,7 @@ import androidx.core.content.ContextCompat
 import java.time.YearMonth
 import java.util.Locale
 import kotlinx.coroutines.delay
+import si.lukabencina.kilometrina.data.GpsQuality
 import si.lukabencina.kilometrina.data.TripEntity
 import si.lukabencina.kilometrina.data.VehicleState
 import si.lukabencina.kilometrina.location.GpsSignalEvaluator
@@ -88,7 +89,7 @@ fun HomeScreen(
     var description by rememberSaveable { mutableStateOf("") }
     var lastAppliedDefaultPurpose by rememberSaveable { mutableStateOf("") }
     var startState by remember { mutableStateOf<StartState>(StartState.Idle) }
-    var pendingAction by remember { mutableStateOf<PendingLocationAction?>(null) }
+    var pendingAction by rememberSaveable { mutableStateOf<PendingLocationAction?>(null) }
     var pendingDisclosureAction by remember { mutableStateOf<PendingLocationAction?>(null) }
     var showStopDialog by remember { mutableStateOf(false) }
 
@@ -164,6 +165,7 @@ fun HomeScreen(
             subtitle = when {
                 uiState.recoveryRequired -> "Nedokončana vožnja potrebuje potrditev."
                 uiState.activeTrip == null -> null
+                uiState.activeTrip.gpsQuality == GpsQuality.WAITING -> "Čakam na signal GPS"
                 else -> "Vožnja se trenutno beleži."
             },
         )
@@ -242,7 +244,11 @@ fun HomeScreen(
         AlertDialog(
             onDismissRequest = { showStopDialog = false },
             title = { Text("Končam vožnjo?") },
-            text = { Text("Shranim trenutno lokacijo kot cilj in zaključim beleženje kilometrov.") },
+            text = {
+                Text(if (uiState.activeTrip?.gpsQuality == GpsQuality.WAITING)
+                    "GPS še ni določil lokacije. Vožnja se bo shranila z 0 km. Relacijo in razdaljo lahko dopolniš ročno."
+                else "Shranim trenutno lokacijo kot cilj in zaključim beleženje kilometrov.")
+            },
             confirmButton = {
                 Button(onClick = {
                     showStopDialog = false
@@ -361,13 +367,16 @@ private fun ReadyCard(
                 if (startState is StartState.Locating) {
                     CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.size(10.dp))
-                    Text("Pridobivam lokacijo …")
+                    Text("Začenjam vožnjo …")
                 } else {
                     Icon(Icons.Outlined.LocationOn, contentDescription = null)
                     Spacer(Modifier.size(8.dp))
                     Text("Začni vožnjo", style = MaterialTheme.typography.titleMedium)
                 }
             }
+
+            Text("Začneš lahko tudi v garaži. Razdalja se meri od prve zanesljive lokacije GPS.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             if (startState is StartState.Error) {
                 Text(
@@ -464,7 +473,8 @@ private fun ActiveTripCard(
                 }
             }
 
-            if (!recoveryRequired) {
+            val waiting = trip.gpsQuality == GpsQuality.WAITING
+            if (!recoveryRequired && !waiting) {
                 GpsHealthRow(diagnostics, elapsedRealtimeNow)
             }
 
@@ -485,12 +495,14 @@ private fun ActiveTripCard(
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Odhod", style = MaterialTheme.typography.labelLarge)
-                Text(shortLocation(trip.startAddress), color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                Text(if (waiting) "Ko bo signal dovolj natančen, se bo merjenje razdalje začelo samodejno."
+                    else shortLocation(trip.startAddress), color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
             }
 
             if (recoveryRequired) {
                 Text(
-                    "Sledenje se je prekinilo. Nadaljuješ lahko od trenutne lokacije ali pot zaključiš z zadnjo shranjeno lokacijo.",
+                    if (waiting) "Sledenje se je prekinilo pred prvo lokacijo. Nadaljuj čakanje na GPS ali zaključi vožnjo z 0 km."
+                    else "Sledenje se je prekinilo. Nadaljuješ lahko od trenutne lokacije ali pot zaključiš z zadnjo shranjeno lokacijo.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                 )

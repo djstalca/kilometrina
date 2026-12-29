@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import si.lukabencina.kilometrina.location.SegmentRejectionReason
 import si.lukabencina.kilometrina.location.SegmentEvaluation
 import si.lukabencina.kilometrina.location.TrackingMath
 import java.util.Locale
@@ -15,6 +16,8 @@ import java.util.Locale
 data class LocationAppendResult(
     val addedMeters: Double,
     val evaluation: SegmentEvaluation? = null,
+    val firstFix: Boolean = false,
+    val resolveDeparture: Boolean = false,
 )
 
 class TripRepository(
@@ -63,7 +66,7 @@ class TripRepository(
     suspend fun deleteAttachment(id: Long) = dao.deleteAttachment(id)
 
     suspend fun startTrip(
-        location: Location,
+        location: Location?,
         purpose: String,
         description: String,
         ratePerKm: Double,
@@ -72,15 +75,18 @@ class TripRepository(
     ): Long {
         require(TripRules.isValidRate(ratePerKm)) { "Neveljavna postavka kilometrine." }
         check(!restoring()) { "Počakaj na konec obnovitve." }
-        val address = smartLocationLabel(location.latitude, location.longitude)
-        val timestamp = location.time.takeIf { it > 0 } ?: System.currentTimeMillis()
+        val startedAt = System.currentTimeMillis()
+        val address = location?.let { smartLocationLabel(it.latitude, it.longitude) }
         check(!restoring()) { "Počakaj na konec obnovitve." }
         return dao.startWithPoint(
             TripEntity(
-                startTime = System.currentTimeMillis(),
-                startLat = location.latitude,
-                startLon = location.longitude,
-                startAddress = address,
+                startTime = startedAt,
+                // The non-null start fields use the same empty coordinates as manual trips.
+                // No point is stored or distance measured until a real fix is accepted.
+                startLat = location?.latitude ?: 0.0,
+                startLon = location?.longitude ?: 0.0,
+                startAddress = address.orEmpty(),
+                gpsQuality = if (location == null) GpsQuality.WAITING else GpsQuality.UNKNOWN,
                 purpose = purpose.trim().ifBlank { "Službena pot" }.take(200),
                 description = description.trim().take(500),
                 ratePerKm = ratePerKm,
@@ -89,14 +95,10 @@ class TripRepository(
                 registrationPlate = vehicle?.registrationPlate.orEmpty(),
                 tripKind = normalizeTripKind(tripKind),
             ),
-            LocationPointEntity(
-                tripId = 0,
-                timestamp = timestamp,
-                lat = location.latitude,
-                lon = location.longitude,
-                accuracyMeters = location.accuracy,
-                segmentMeters = 0.0,
-            ),
+            location?.let {
+                LocationPointEntity(tripId = 0, timestamp = it.time.takeIf { time -> time > 0 } ?: startedAt,
+                    lat = it.latitude, lon = it.longitude, accuracyMeters = it.accuracy, segmentMeters = 0.0)
+            },
         )
     }
 
@@ -131,31 +133,38 @@ class TripRepository(
     }
 
     suspend fun appendLocation(tripId: Long, location: Location): LocationAppendResult {
+        fun reject(reason: SegmentRejectionReason) = LocationAppendResult(0.0, SegmentEvaluation(false, reason))
         val timestamp = location.time.takeIf { it > 0 } ?: System.currentTimeMillis()
+        val fixAgeSec = if (location.elapsedRealtimeNanos > 0L) {
+            (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos).coerceAtLeast(0L) / 1_000_000_000.0
+        } else 0.0
+        if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy < 0f ||
+            location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0) {
+            return reject(SegmentRejectionReason.InvalidMeasurement)
+        }
         val last = dao.getLastPoint(tripId)
         if (last == null) {
-            dao.insertPoint(
-                LocationPointEntity(
-                    tripId = tripId,
-                    timestamp = timestamp,
-                    lat = location.latitude,
-                    lon = location.longitude,
-                    accuracyMeters = location.accuracy,
-                    segmentMeters = 0.0,
-                ),
-            )
-            return LocationAppendResult(addedMeters = 0.0)
+            val trip = dao.getActiveTrip()?.takeIf { it.id == tripId }
+                ?: return reject(SegmentRejectionReason.InvalidMeasurement)
+            if (timestamp < trip.startTime || fixAgeSec > 30.0) return reject(SegmentRejectionReason.StaleFix)
+            if (location.accuracy > 50f) return reject(SegmentRejectionReason.LowAccuracy)
+            val point = LocationPointEntity(tripId = tripId, timestamp = timestamp, lat = location.latitude,
+                lon = location.longitude, accuracyMeters = location.accuracy, segmentMeters = 0.0)
+            if (trip.gpsQuality != GpsQuality.WAITING) {
+                // Older interrupted trips may already have a departure label.
+                dao.insertPoint(point)
+                return LocationAppendResult(0.0, firstFix = true)
+            }
+            val saved = savedPlaceRepository.displayNameFor(point.lat, point.lon)
+            val label = saved ?: String.format(Locale.US, "%.5f, %.5f", point.lat, point.lon)
+            if (!dao.recordDeparture(point, label, saved == null)) return reject(SegmentRejectionReason.StaleFix)
+            return LocationAppendResult(0.0, firstFix = true, resolveDeparture = saved == null)
         }
-
+        if (timestamp <= last.timestamp) return reject(SegmentRejectionReason.StaleFix)
         val results = FloatArray(1)
         Location.distanceBetween(last.lat, last.lon, location.latitude, location.longitude, results)
         val segment = results[0].toDouble()
-        val elapsedSec = (timestamp - last.timestamp).coerceAtLeast(1L) / 1000.0
-        val fixAgeSec = if (location.elapsedRealtimeNanos > 0L) {
-            ((SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos).coerceAtLeast(0L)) / 1_000_000_000.0
-        } else {
-            0.0
-        }
+        val elapsedSec = (timestamp - last.timestamp) / 1000.0
         val evaluation = TrackingMath.evaluateSegment(
             distanceMeters = segment,
             elapsedSeconds = elapsedSec,
@@ -180,6 +189,10 @@ class TripRepository(
         return LocationAppendResult(addedMeters = segment, evaluation = evaluation)
     }
 
+    suspend fun resolveDepartureLabel(tripId: Long, lat: Double, lon: Double) {
+        dao.setDepartureLabel(tripId, lat, lon, smartLocationLabel(lat, lon))
+    }
+
     suspend fun finishTrip(location: Location?) {
         val active = dao.getActiveTrip() ?: return
         val finalLocation = location ?: dao.getLastPoint(active.id)?.let { point ->
@@ -195,7 +208,11 @@ class TripRepository(
         val endAddress = finalLocation?.let {
             matchedPlace?.name ?: reverseGeocode(it.latitude, it.longitude)
         } ?: "Lokacija ni na voljo"
-        val startAddress = active.startAddress
+        val startAddress = when (active.gpsQuality) {
+            GpsQuality.WAITING -> "Lokacija ni na voljo"
+            GpsQuality.RESOLVING -> smartLocationLabel(active.startLat, active.startLon)
+            else -> active.startAddress
+        }
         // A clock correction during the trip must not create a record that backups reject.
         val endTime = System.currentTimeMillis().coerceAtLeast(active.startTime)
         val genericPurpose = active.purpose.trim().equals("Službena pot", ignoreCase = true)
@@ -209,7 +226,11 @@ class TripRepository(
         val smartPurpose = savedPlacePurpose ?: calendarSuggestion?.title ?: active.purpose
         val points = dao.getPointsForTrip(active.id)
         val automaticStops = automaticStopLabels(points, startAddress, endAddress)
-        val gpsAssessment = assessGps(points)
+        val gpsAssessment = when {
+            points.isEmpty() && active.gpsQuality == GpsQuality.WAITING ->
+                GpsAssessment(GpsQuality.POOR, "Brez signala GPS. Ročno dopolni relacijo in razdaljo.")
+            else -> assessGps(points)
+        }
 
         dao.completeTrip(
             active.copy(

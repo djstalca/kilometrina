@@ -12,16 +12,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
@@ -50,6 +53,8 @@ import java.time.format.TextStyle
 import java.util.Locale
 import si.lukabencina.kilometrina.data.AppSettings
 import si.lukabencina.kilometrina.data.AttachmentSummary
+import si.lukabencina.kilometrina.data.ReportExportSnapshot
+import android.content.ActivityNotFoundException
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -68,13 +73,73 @@ fun ReportsScreen(
     selectedMonth: YearMonth,
     onMonthChange: (YearMonth) -> Unit,
     expenses: List<si.lukabencina.kilometrina.data.ExpenseEntity> = emptyList(),
-    loadPackageSnapshot: (suspend () -> si.lukabencina.kilometrina.data.ReportExportSnapshot)? = null,
+    loadPackageSnapshot: (suspend () -> ReportExportSnapshot)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var exporting by remember { mutableStateOf(false) }
     var savedFile by remember { mutableStateOf<String?>(null) }
     var exportError by remember { mutableStateOf<String?>(null) }
+    var chooseClient by remember { mutableStateOf(emptyList<MailClient>()) }
+    var preparingMail by remember { mutableStateOf(false) }
+
+    val completedTrips = remember(trips) { trips.filter { it.endTime != null } }
+    val monthTrips = remember(completedTrips, selectedMonth) {
+        completedTrips.filter {
+            if (it.tripKind == TripKinds.PRIVATE) return@filter false
+            tripMonth(it) == selectedMonth
+        }
+    }
+
+    suspend fun snapshot() = loadPackageSnapshot?.invoke() ?: ReportExportSnapshot(trips, attachments, expenses)
+
+    fun email(client: MailClient? = null) {
+        if (exporting) return
+        chooseClient = emptyList()
+        exporting = true
+        preparingMail = true
+        savedFile = null
+        scope.launch {
+            try {
+                val destination = client ?: run {
+                    val clients = mailClients(context)
+                    if (clients.isEmpty()) {
+                        error("Ni e-poštne aplikacije, ki podpira več priponk. PDF in Excel lahko shraniš ločeno.")
+                    }
+                    if (clients.size > 1) {
+                        chooseClient = clients
+                        return@launch
+                    }
+                    clients.single()
+                }
+                context.startActivity(prepareReportMail(context, destination, selectedMonth, settings, monthTrips))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: ActivityNotFoundException) {
+                exportError = "E-poštne aplikacije ni bilo mogoče odpreti. PDF in Excel lahko shraniš ločeno."
+            } catch (error: Exception) {
+                exportError = error.message ?: "Priponk ni bilo mogoče pripraviti."
+            } finally {
+                preparingMail = false
+                exporting = false
+            }
+        }
+    }
+
+    if (chooseClient.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { chooseClient = emptyList() },
+            title = { Text("Izberi e-poštno aplikacijo") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    chooseClient.forEach { client ->
+                        TextButton(onClick = { email(client) }, modifier = Modifier.fillMaxWidth()) { Text(client.label) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { chooseClient = emptyList() }) { Text("Prekliči") } },
+        )
+    }
 
     fun export(uri: Uri, label: String, write: suspend (OutputStream) -> Unit) {
         scope.launch {
@@ -93,13 +158,6 @@ fun ReportsScreen(
         }
     }
     var selectedStatsYear by rememberSaveable { mutableIntStateOf(YearMonth.now().year) }
-    val completedTrips = remember(trips) { trips.filter { it.endTime != null } }
-    val monthTrips = remember(completedTrips, selectedMonth) {
-        completedTrips.filter {
-            if (it.tripKind == TripKinds.PRIVATE) return@filter false
-            tripMonth(it) == selectedMonth
-        }
-    }
     val summary = remember(monthTrips) { ReportCalculator.summarize(monthTrips) }
     val yearStats = remember(completedTrips, selectedStatsYear) {
         StatisticsCalculator.calculate(completedTrips, selectedStatsYear)
@@ -132,14 +190,24 @@ fun ReportsScreen(
         }
     }
 
+    val excelLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(EXCEL_MIME),
+    ) { uri ->
+        if (uri != null) {
+            export(uri, "Excel za ${formatMonth(selectedMonth).lowercase()} je shranjen.") { output ->
+                ExcelExporter.write(output, monthTrips, selectedMonth, settings)
+            }
+        }
+    }
+
     val packageLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri ->
         if (uri != null) {
             export(uri, "Paket za ${formatMonth(selectedMonth).lowercase()} je shranjen.") { output ->
-                val snapshot = loadPackageSnapshot?.invoke()
-                MonthPackageExporter.writeFromRepository(output, snapshot?.trips ?: trips, selectedMonth, settings,
-                    snapshot?.attachments ?: attachments, copyAttachment, snapshot?.expenses ?: expenses)
+                val report = snapshot()
+                MonthPackageExporter.writeFromRepository(output, report.trips, selectedMonth, settings,
+                    report.attachments, copyAttachment, report.expenses)
             }
         }
     }
@@ -164,7 +232,12 @@ fun ReportsScreen(
         item {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.extraLarge) {
                 Column(modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MonthPicker(selectedMonth) { savedFile = null; onMonthChange(it) }
+                    MonthPicker(selectedMonth) {
+                        if (!exporting) {
+                            savedFile = null
+                            onMonthChange(it)
+                        }
+                    }
                     Row(modifier = Modifier.fillMaxWidth()) {
                         MetricText("Vožnje", summary.tripCount.toString(), Modifier.weight(1f))
                         MetricText("Kilometri", String.format(reportLocale, "%.1f km", summary.distanceKm), Modifier.weight(1f))
@@ -176,6 +249,16 @@ fun ReportsScreen(
                     CostLine("Skupaj povračilo", summary.totalAmount, emphasized = true)
 
                     Button(
+                        onClick = { email() },
+                        enabled = monthTrips.isNotEmpty() && !exporting,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        shape = MaterialTheme.shapes.large,
+                    ) {
+                        Icon(Icons.Outlined.Email, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (preparingMail) "Pripravljam priponki …" else "Pripravi e-pošto (PDF + Excel)")
+                    }
+                    FilledTonalButton(
                         onClick = { packageLauncher.launch("kilometrina-${selectedMonth}-oddaja.zip") },
                         enabled = monthTrips.isNotEmpty() && !exporting,
                         modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -183,11 +266,11 @@ fun ReportsScreen(
                     ) {
                         Icon(Icons.Outlined.Archive, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (exporting) "Pripravljam …" else "Oddaj mesec")
+                        Text(if (exporting && !preparingMail) "Pripravljam …" else "Shrani paket ZIP")
                     }
                     Text(
                         if (monthTrips.isEmpty()) "V izbranem mesecu še ni zaključenih službenih voženj."
-                        else savedFile ?: "Paket ZIP vsebuje PDF, CSV in vse priloge.",
+                        else savedFile ?: "ZIP vključuje tudi račune in druge priloge.",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (savedFile != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -195,19 +278,25 @@ fun ReportsScreen(
                         OutlinedButton(
                             onClick = { pdfLauncher.launch("kilometrina-${selectedMonth}.pdf") },
                             enabled = monthTrips.isNotEmpty() && !exporting,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Icon(Icons.Outlined.Description, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
                             Text("PDF")
+                        }
+                        OutlinedButton(
+                            onClick = { excelLauncher.launch("kilometrina-${selectedMonth}.xlsx") },
+                            enabled = monthTrips.isNotEmpty() && !exporting,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Excel")
                         }
                         OutlinedButton(
                             onClick = { csvLauncher.launch("kilometrina-${selectedMonth}.csv") },
                             enabled = monthTrips.isNotEmpty() && !exporting,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Icon(Icons.Outlined.TableChart, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
                             Text("CSV")
                         }
                     }

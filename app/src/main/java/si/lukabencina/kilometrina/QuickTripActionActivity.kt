@@ -10,12 +10,8 @@ import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.lifecycleScope
-import com.google.android.gms.location.CurrentLocationRequest
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import si.lukabencina.kilometrina.data.TripKinds
 import si.lukabencina.kilometrina.location.LocationTrackingService
 import si.lukabencina.kilometrina.quick.KilometrinaWidgetProvider
@@ -55,28 +51,11 @@ class QuickTripActionActivity : ComponentActivity() {
         val manager = getSystemService(LocationManager::class.java)
         require(manager != null && LocationManagerCompat.isLocationEnabled(manager)) { "Vklopi lokacijo (GPS)." }
 
-        val request = CurrentLocationRequest.Builder()
-            .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
-            .setDurationMillis(15_000L)
-            .setMaxUpdateAgeMillis(2_000L)
-            .build()
-        val location = try {
-            LocationServices.getFusedLocationProviderClient(this)
-                .getCurrentLocation(request, null)
-                .await()
-        } catch (error: SecurityException) {
-            throw IllegalStateException("Najprej v aplikaciji dovoli natančno lokacijo.", error)
-        } ?: error("Trenutne lokacije ni bilo mogoče pridobiti.")
-
-        require(location.hasAccuracy() && location.accuracy <= 50f) {
-            "GPS signal je preslab (±${location.accuracy.toInt()} m)."
-        }
-
         val settings = app.settingsRepository.settings.first()
         val vehicle = app.vehicleRepository.state.first().defaultVehicle
         val purpose = if (kind == TripKinds.PRIVATE) "Zasebna vožnja" else settings.defaultPurpose
         val id = app.tripRepository.startTrip(
-            location = location,
+            location = null,
             purpose = purpose,
             description = "",
             ratePerKm = settings.ratePerKm,

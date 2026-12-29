@@ -3,15 +3,11 @@ package si.lukabencina.kilometrina.ui
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
-import android.location.Location
 import android.location.LocationManager
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.android.gms.location.CurrentLocationRequest
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +17,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import si.lukabencina.kilometrina.data.ExpenseEntity
-import kotlinx.coroutines.tasks.await
 import si.lukabencina.kilometrina.KilometrinaApplication
 import si.lukabencina.kilometrina.data.AppSettings
 import si.lukabencina.kilometrina.data.AttachmentSummary
@@ -101,7 +96,6 @@ private data class PreferencesState(
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as KilometrinaApplication
     private val repository = app.tripRepository
-    private val fused = LocationServices.getFusedLocationProviderClient(application)
     private val recoveryRequired = MutableStateFlow(false)
 
     private val preferences = combine(
@@ -170,30 +164,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             onStateChanged(StartState.Locating)
             runCatching {
-                val context = getApplication<Application>()
-                if (ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                    ) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    error("Dovoli natančno lokacijo za beleženje vožnje.")
-                }
-                val request = CurrentLocationRequest.Builder()
-                    .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
-                    .setDurationMillis(15_000L)
-                    .setMaxUpdateAgeMillis(2_000L)
-                    .build()
-                val location: Location = try {
-                    fused.getCurrentLocation(request, null).await()
-                } catch (error: SecurityException) {
-                    throw IllegalStateException("Dovoli natančno lokacijo za beleženje vožnje.", error)
-                } ?: error("Trenutne lokacije ni bilo mogoče pridobiti.")
-                if (!location.hasAccuracy() || location.accuracy > 50f) {
-                    error("GPS signal je trenutno preslab (±${location.accuracy.toInt()} m). Premakni se na bolj odprto mesto in poskusi znova.")
-                }
                 val state = uiState.value
                 val tripId = repository.startTrip(
-                    location = location,
+                    location = null,
                     purpose = purpose,
                     description = description,
                     ratePerKm = state.settings.ratePerKm,

@@ -8,6 +8,10 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Bundle
+import si.lukabencina.kilometrina.data.GpsQuality
 import android.os.IBinder
 import android.os.Build
 import android.os.SystemClock
@@ -49,11 +53,25 @@ class LocationTrackingService : Service() {
     private var activeTripId: Long? = null
     private var lastLocation: Location? = null
     private var distanceMeters: Double = 0.0
-    private var startedAt: Long = 0L
+    @Volatile private var waitingForGps = false
+    private var platformGps: LocationManager? = null
     private var startJob: Job? = null
     private var consumerJob: Job? = null
     private var healthJob: Job? = null
-    private var stopping = false
+    @Volatile private var stopping = false
+
+    private val gpsListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            events.trySend(TrackingEvent.LocationFix(location))
+        }
+        override fun onProviderEnabled(provider: String) = Unit
+        override fun onProviderDisabled(provider: String) {
+            TrackingDiagnostics.locationAvailabilityChanged(false)
+            updateNotification()
+        }
+        @Deprecated("Unused by Android 10 and newer")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+    }
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -108,7 +126,10 @@ class LocationTrackingService : Service() {
                 return@launch
             }
             activeTripId = trip.id
-            startedAt = trip.startTime
+            waitingForGps = trip.gpsQuality == GpsQuality.WAITING
+            if (trip.gpsQuality == GpsQuality.RESOLVING) {
+                scope.launch { repository.resolveDepartureLabel(trip.id, trip.startLat, trip.startLon) }
+            }
             distanceMeters = trip.distanceMeters
 
             ServiceCompat.startForeground(
@@ -134,13 +155,41 @@ class LocationTrackingService : Service() {
 
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5_000L)
             .setMinUpdateIntervalMillis(3_000L)
-            .setMinUpdateDistanceMeters(3f)
+            .setMaxUpdateAgeMillis(0L)
+            .setMinUpdateDistanceMeters(if (waitingForGps) 0f else 3f)
             .build()
-        fused.requestLocationUpdates(request, locationCallback, mainLooper)
-            .addOnFailureListener {
-                TrackingDiagnostics.locationAvailabilityChanged(false)
-                updateNotification()
-            }
+        try {
+            fused.requestLocationUpdates(request, locationCallback, mainLooper)
+                .addOnFailureListener { requestPlatformGps() }
+        } catch (_: SecurityException) {
+            stopTrackingAndFinish()
+        }
+    }
+
+    // Devices without working Play services can still receive satellite fixes.
+    private fun requestPlatformGps() {
+        if (stopping || activeTripId == null || platformGps != null) return
+        val gps = getSystemService(LocationManager::class.java)
+        if (gps == null || ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED) {
+            stopTrackingAndFinish()
+            return
+        }
+        try {
+            gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, 3_000L, 0f, gpsListener, mainLooper)
+            platformGps = gps
+        } catch (_: IllegalArgumentException) {
+            TrackingDiagnostics.locationAvailabilityChanged(false)
+            updateNotification()
+        } catch (_: SecurityException) {
+            stopTrackingAndFinish()
+        }
+    }
+
+    private fun removeUpdates() {
+        platformGps?.removeUpdates(gpsListener)
+        platformGps = null
+        fused.removeLocationUpdates(locationCallback)
     }
 
     private suspend fun processLocation(location: Location) {
@@ -151,9 +200,14 @@ class LocationTrackingService : Service() {
             SystemClock.elapsedRealtime()
         }
         val fixAgeSeconds = ((SystemClock.elapsedRealtime() - fixElapsedMs).coerceAtLeast(0L)) / 1000.0
-        TrackingDiagnostics.locationFix(fixElapsedMs, location.accuracy)
-
         val result = repository.appendLocation(tripId, location)
+        if (result.firstFix) {
+            waitingForGps = false
+            if (result.resolveDeparture) scope.launch {
+                repository.resolveDepartureLabel(tripId, location.latitude, location.longitude)
+            }
+        }
+        if (!waitingForGps && location.hasAccuracy()) TrackingDiagnostics.locationFix(fixElapsedMs, location.accuracy)
         if (location.hasAccuracy() && TrackingMath.canUseEndpoint(result.evaluation, fixAgeSeconds, location.accuracy)) {
             lastLocation = location
         }
@@ -174,13 +228,14 @@ class LocationTrackingService : Service() {
         if (stopping) return
         stopping = true
         startJob?.cancel()
-        fused.removeLocationUpdates(locationCallback)
+        removeUpdates()
         events.trySend(TrackingEvent.Stop)
     }
 
     private suspend fun finishTracking() {
         repository.finishTrip(lastLocation)
         activeTripId = null
+        isRunning = false
         KilometrinaWidgetProvider.requestUpdate(this@LocationTrackingService)
         TrackingDiagnostics.trackingStopped()
         ServiceCompat.stopForeground(this@LocationTrackingService, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -201,7 +256,7 @@ class LocationTrackingService : Service() {
 
     private fun buildNotification() = NotificationCompat.Builder(this, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_stat_location)
-        .setContentTitle("Kilometrina se beleži")
+        .setContentTitle(if (waitingForGps) "Čakam na signal GPS" else "Kilometrina se beleži")
         .setContentText(notificationText())
         .setOngoing(true)
         .setOnlyAlertOnce(true)
@@ -226,11 +281,13 @@ class LocationTrackingService : Service() {
         .build()
 
     private fun updateNotification() {
+        if (stopping || activeTripId == null) return
         val manager = getSystemService(NotificationManager::class.java)
         manager.notify(NOTIFICATION_ID, buildNotification())
     }
 
     private fun notificationText(): String {
+        if (waitingForGps) return "Vožnja je začeta. Razdaljo merim od prve zanesljive lokacije."
         val km = distanceMeters / 1000.0
         val diagnostics = TrackingDiagnostics.state.value
         val ageSeconds = diagnostics.lastFixElapsedRealtimeMs?.let {
@@ -256,7 +313,8 @@ class LocationTrackingService : Service() {
     override fun onDestroy() {
         isRunning = false
         TrackingDiagnostics.trackingStopped()
-        fused.removeLocationUpdates(locationCallback)
+        stopping = true
+        removeUpdates()
         events.close()
         healthJob?.cancel()
         consumerJob?.cancel()

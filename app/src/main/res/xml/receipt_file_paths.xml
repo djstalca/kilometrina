@@ -2,4 +2,5 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="expense-camera" path="expense-camera/" />
     <cache-path name="receipt-preview" path="receipt-preview/" />
+    <cache-path name="monthly-mail" path="monthly-mail/" />
 </paths>

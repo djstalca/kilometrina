@@ -11,6 +11,9 @@ object TripKinds {
 }
 
 object GpsQuality {
+    // Used only while a trip is active. Completed records keep the existing schema and quality values.
+    const val WAITING = "WAITING"
+    const val RESOLVING = "RESOLVING"
     const val UNKNOWN = "UNKNOWN"
     const val GOOD = "GOOD"
     const val FAIR = "FAIR"

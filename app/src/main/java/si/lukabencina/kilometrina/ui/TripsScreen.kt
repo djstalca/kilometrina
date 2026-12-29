@@ -314,6 +314,7 @@ fun TripsScreen(
             recentLocations = recentLocations,
             vehicleState = vehicleState,
             onDismiss = { editTripId = null },
+            onExpenses = { onOpenExpenses(trip.id) },
             onSave = {
                 onUpdateTrip(it)
                 editTripId = null
@@ -563,6 +564,7 @@ internal fun EditTripDialog(
     vehicleState: VehicleState,
     onDismiss: () -> Unit,
     onSave: (TripEntity) -> Unit,
+    onExpenses: () -> Unit = {},
 ) {
     var startDateTime by rememberSaveable(trip.id) { mutableStateOf(fromEpochMillis(trip.startTime)) }
     var endDateTime by rememberSaveable(trip.id) { mutableStateOf(fromEpochMillis(requireNotNull(trip.endTime))) }
@@ -662,7 +664,12 @@ internal fun EditTripDialog(
             onDistanceKmChange = { distanceKm = it; distanceChanged = true },
             ratePerKm = ratePerKm,
             onRatePerKmChange = { ratePerKm = it; rateChanged = true },
-            costsEditable = false,
+            costs = {
+                CostLine("Stroški", (trip.parkingCents.toLong() + trip.tollsCents.toLong()) / 100.0)
+                OutlinedButton(onClick = onExpenses, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (trip.parkingCents + trip.tollsCents > 0) "Uredi stroške" else "Dodaj strošek")
+                }
+            },
             parking = parking,
             onParkingChange = { parking = it },
             tolls = tolls,
@@ -776,7 +783,7 @@ private fun TripFormFields(
     onRatePerKmChange: (String) -> Unit,
     parking: String,
     onParkingChange: (String) -> Unit,
-    costsEditable: Boolean = true,
+    costs: (@Composable () -> Unit)? = null,
     tolls: String,
     onTollsChange: (String) -> Unit,
     vehicles: List<Vehicle>,
@@ -914,9 +921,11 @@ private fun TripFormFields(
 
         OutlinedTextField(value = distanceKm, onValueChange = onDistanceKmChange, label = { Text("Kilometri") }, suffix = { Text("km") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(value = ratePerKm, onValueChange = onRatePerKmChange, label = { Text("Postavka") }, suffix = { Text("€/km") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(), singleLine = true)
-        if (!costsEditable) Text("Parkirnine in cestnine urejaš z gumbom Stroški pri vožnji.", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(value = parking, readOnly = !costsEditable, onValueChange = onParkingChange, label = { Text("Parkirnina") }, suffix = { Text("€") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(value = tolls, readOnly = !costsEditable, onValueChange = onTollsChange, label = { Text("Cestnina") }, suffix = { Text("€") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(), singleLine = true)
+        // An existing trip has itemised costs with receipts, so its totals are not typed in here.
+        if (costs != null) costs() else {
+            OutlinedTextField(value = parking, onValueChange = onParkingChange, label = { Text("Parkirnina") }, suffix = { Text("€") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(value = tolls, onValueChange = onTollsChange, label = { Text("Cestnina") }, suffix = { Text("€") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(), singleLine = true)
+        }
     }
 }
 

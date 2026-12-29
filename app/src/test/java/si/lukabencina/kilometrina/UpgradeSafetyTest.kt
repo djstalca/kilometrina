@@ -95,4 +95,16 @@ class UpgradeSafetyTest {
             }
         } finally { parent.deleteRecursively() }
     }
+
+    @Test fun frequentCostsIgnoreConvertedTotalsAndPreferRepeatedThenRecentPayments() {
+        fun cost(id: String, kind: String, cents: Int, time: Long) = ExpenseEntity(id, 1, kind, cents, createdAt = time)
+        val costs = listOf(
+            cost("legacy-1-PARKING", ExpenseKinds.PARKING, 9900, 9), cost("a", ExpenseKinds.PARKING, 340, 1),
+            cost("b", ExpenseKinds.PARKING, 340, 2), cost("c", ExpenseKinds.TOLL, 340, 3), cost("d", ExpenseKinds.TOLL, 110, 4),
+        )
+        assertEquals(
+            listOf(ExpenseKinds.PARKING to 340, ExpenseKinds.TOLL to 110, ExpenseKinds.TOLL to 340),
+            si.lukabencina.kilometrina.ui.frequentExpenses(costs),
+        )
+    }
 }

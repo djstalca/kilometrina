@@ -21,6 +21,8 @@ import androidx.compose.material3.Text
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -158,10 +160,23 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
             } }
         }
     }
-    expenseTripId?.let { tripId ->
+    val expenseTrip = expenseTripId?.let { id -> uiState.trips.firstOrNull { it.id == id } }
+    // After a rotation or a return from the camera the screens reopen their own dialogs.
+    // Waiting for them keeps the costs on top, where they were opened.
+    var expensesReady by remember(expenseTripId) { mutableStateOf(false) }
+    LaunchedEffect(expenseTripId, expenseTrip != null) {
+        if (expenseTrip != null) {
+            repeat(2) { withFrameNanos { } }
+            expensesReady = true
+        }
+    }
+    expenseTripId?.takeIf { expensesReady }?.let { tripId ->
         ExpenseManagerDialog(tripId, uiState.expenses, uiState.attachments,
             viewModel::saveExpense, viewModel::deleteExpense, viewModel::addExpenseReceipt,
-            onDismiss = { expenseTripId = null }, copyReceipt = viewModel::copyAttachment)
+            onDismiss = { expenseTripId = null }, copyReceipt = viewModel::copyAttachment,
+            tripLabel = expenseTrip?.let {
+                "${formatShortDay(it.startTime)} • ${if (it.endTime == null) shortLocation(it.startAddress) else formatTripRoute(it)}"
+            })
     }
 
 }

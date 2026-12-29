@@ -14,20 +14,26 @@
         android:text="Kilometrina"
         android:textStyle="bold"
         android:textSize="18sp"
-        android:textColor="#1C1B1F" />
+        android:textColor="#FFFFFF" />
 
     <TextView
         android:id="@+id/widget_status"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="2dp"
         android:text="Pripravljeno"
-        android:textColor="#5F6368" />
+        android:textColor="#E3EBFF" />
 
     <Button
         android:id="@+id/widget_action"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:text="Začni" />
+        android:background="@drawable/widget_button"
+        android:stateListAnimator="@null"
+        android:text="Začni"
+        android:textAllCaps="false"
+        android:textColor="#2456D6"
+        android:textSize="16sp"
+        android:textStyle="bold" />
 </LinearLayout>

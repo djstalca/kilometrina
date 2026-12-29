@@ -92,7 +92,7 @@ class ExpenseUiTest {
         compose.onNodeWithText("Shrani").performClick()
         compose.waitUntil(10_000) { opened.value==null }
         compose.runOnIdle { assertEquals(14L,saved.value!!.tripId) }
-        compose.onNodeWithText("Pripravljen").assertExists()
+        compose.onNodeWithText("Začni vožnjo").assertExists()
     }
 
     @Test fun cancellingFilePickerAndCameraKeepsTheDraft() {

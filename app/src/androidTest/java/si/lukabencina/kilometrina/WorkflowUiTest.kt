@@ -41,7 +41,8 @@ class WorkflowUiTest {
         } }
         // Both actions stay reachable without answering the review first.
         compose.onNodeWithText("Začni vožnjo").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Drugo").performScrollTo().performClick()
+        compose.onNodeWithText("Prvo").performScrollTo().performClick()
+        compose.onNodeWithText("Drugo").performClick()
         compose.onNodeWithText("Potrdi").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("b", chosen); assertEquals(7L, confirmed) }
     }

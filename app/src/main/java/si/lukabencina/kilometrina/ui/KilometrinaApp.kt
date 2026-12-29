@@ -1,27 +1,32 @@
 package si.lukabencina.kilometrina.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Assessment
-import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +34,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.YearMonth
@@ -38,8 +46,12 @@ private enum class MainTab(val label: String) {
     Home("Domov"),
     Trips("Vožnje"),
     Reports("Poročila"),
-    Data("Podatki"),
+    More("Več"),
+}
+
+private enum class MorePage(val label: String) {
     Settings("Nastavitve"),
+    Data("Podatki"),
 }
 
 @Composable
@@ -48,7 +60,8 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
     var selectedTabName by rememberSaveable { mutableStateOf(MainTab.Home.name) }
     var expenseTripId by rememberSaveable { mutableStateOf<Long?>(null) }
     var editTripId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val selectedTab = MainTab.valueOf(selectedTabName)
+    val selectedTab = MainTab.entries.firstOrNull { it.name == selectedTabName } ?: MainTab.Home
+    var morePage by rememberSaveable { mutableStateOf(MorePage.Settings) }
     var selectedMonthValue by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     val selectedMonth = remember(selectedMonthValue) { YearMonth.parse(selectedMonthValue) }
     // Keeps typed text and scroll positions while the user looks at another tab.
@@ -67,8 +80,7 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
                         MainTab.Home -> Icons.Outlined.Home
                         MainTab.Trips -> Icons.AutoMirrored.Outlined.ReceiptLong
                         MainTab.Reports -> Icons.Outlined.Assessment
-                        MainTab.Data -> Icons.Outlined.Storage
-                        MainTab.Settings -> Icons.Outlined.Settings
+                        MainTab.More -> Icons.Outlined.GridView
                     }
                     NavigationBarItem(
                         selected = selectedTab == tab,
@@ -78,7 +90,7 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
                             Text(
                                 tab.label,
                                 maxLines = 1,
-                                autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp, stepSize = 0.5.sp),
+                                autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 13.sp, stepSize = 0.5.sp),
                             )
                         },
                     )
@@ -87,7 +99,8 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
         },
     ) { innerPadding ->
         Box(Modifier.padding(innerPadding)) {
-            tabStates.SaveableStateProvider(selectedTab.name) { when (selectedTab) {
+            val moreHeader: @Composable () -> Unit = { MoreHeader(morePage) { morePage = it } }
+            tabStates.SaveableStateProvider(if (selectedTab == MainTab.More) morePage.name else selectedTab.name) { when (selectedTab) {
                 MainTab.Home -> HomeScreen(
                     uiState = uiState,
                     onOpenExpenses = { expenseTripId = it },
@@ -102,6 +115,10 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
                     onOpenCurrentMonth = {
                         selectedMonthValue = YearMonth.now().toString()
                         selectedTabName = MainTab.Trips.name
+                    },
+                    onOpenReports = {
+                        uiState.recentTrip?.let { selectedMonthValue = tripMonth(it).toString() }
+                        selectedTabName = MainTab.Reports.name
                     },
                     onSelectVehicle = viewModel::setDefaultVehicle,
                     onConfirmRouteReview = viewModel::confirmRouteReview,
@@ -139,13 +156,15 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
                     expenses = uiState.expenses,
                     loadPackageSnapshot = viewModel::getExportSnapshot,
                 )
-                MainTab.Data -> BackupScreen(
+                MainTab.More -> if (morePage == MorePage.Data) BackupScreen(
+                    header = moreHeader,
                     tripCount = uiState.trips.count { it.endTime != null },
                     savedPlaceCount = uiState.savedPlaces.size,
                     attachmentCount = uiState.attachments.size,
                     hasActiveTrip = uiState.activeTrip != null,
                 )
-                MainTab.Settings -> SettingsScreen(
+                else SettingsScreen(
+                    header = moreHeader,
                     settings = uiState.settings,
                     savedPlaces = uiState.savedPlaces,
                     vehicleState = uiState.vehicleState,
@@ -180,4 +199,21 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
             })
     }
 
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MoreHeader(page: MorePage, onSelect: (MorePage) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ScreenHeader("Več")
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            MorePage.entries.forEachIndexed { index, item ->
+                SegmentedButton(
+                    selected = item == page,
+                    onClick = { onSelect(item) },
+                    shape = SegmentedButtonDefaults.itemShape(index, MorePage.entries.size),
+                ) { Text(item.label) }
+            }
+        }
+    }
 }

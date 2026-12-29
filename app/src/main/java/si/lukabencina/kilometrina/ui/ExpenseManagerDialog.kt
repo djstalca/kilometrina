@@ -241,7 +241,7 @@ fun ExpenseManagerDialog(
         Surface(
             modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
             shape = MaterialTheme.shapes.extraLarge,
-            tonalElevation = 6.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             Column {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
@@ -377,12 +377,12 @@ private fun ExpenseForm(
             ) { Text(ExpenseKinds.label(value)) }
         }
     }
-    OutlinedTextField(
+    FormField(
         value = amount, onValueChange = onAmount, enabled = enabled,
-        label = { Text("Znesek") }, suffix = { Text("€") }, singleLine = true,
+        label = "Znesek", suffix = "€", singleLine = true,
         textStyle = MaterialTheme.typography.headlineSmall,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        modifier = Modifier.focusRequester(focus),
     )
     if (suggestions.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(suggestions) { suggestion ->
@@ -408,19 +408,19 @@ private fun ExpenseForm(
             }
             val padding = PaddingValues(horizontal = 8.dp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = enabled, onClick = onPhoto, contentPadding = padding, modifier = Modifier.weight(1f)) {
+                FilledTonalButton(enabled = enabled, onClick = onPhoto, contentPadding = padding, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text("Fotografiraj", Modifier.padding(start = 6.dp), maxLines = 1)
                 }
-                OutlinedButton(enabled = enabled, onClick = onFile, contentPadding = padding, modifier = Modifier.weight(1f)) {
+                FilledTonalButton(enabled = enabled, onClick = onFile, contentPadding = padding, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text("Iz datotek", Modifier.padding(start = 6.dp), maxLines = 1)
                 }
             }
         }
     }
-    if (noteOpen) OutlinedTextField(value = note, onValueChange = onNote, enabled = enabled,
-        label = { Text("Opomba") }, modifier = Modifier.fillMaxWidth(), maxLines = 3)
+    if (noteOpen) FormField(value = note, onValueChange = onNote, enabled = enabled,
+        label = "Opomba", maxLines = 3)
     else TextButton(enabled = enabled, onClick = onOpenNote) { Text("Dodaj opombo") }
 }
 
@@ -439,7 +439,7 @@ private fun ExpenseList(
     CostLine("Skupaj · ${expenseCountLabel(entries.size)}", entries.sumOf { it.amountCents.toLong() } / 100.0, emphasized = true)
     entries.forEach { expense ->
         val receipt = attachments.firstOrNull { it.id == expense.attachmentId }
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+        Surface(shape = MaterialTheme.shapes.large, color = tileTint()) {
             Row(
                 Modifier.fillMaxWidth().clickable(enabled = enabled, onClickLabel = "Uredi strošek") { onEdit(expense) }
                     .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),

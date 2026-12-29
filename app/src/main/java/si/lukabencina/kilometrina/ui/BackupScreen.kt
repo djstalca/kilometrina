@@ -2,8 +2,6 @@ package si.lukabencina.kilometrina.ui
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -12,13 +10,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +46,7 @@ fun BackupScreen(
     attachmentCount: Int,
     hasActiveTrip: Boolean,
     viewModel: BackupViewModel = viewModel(),
+    header: @Composable () -> Unit = { ScreenHeader("Podatki") },
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -62,16 +64,16 @@ fun BackupScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            ScreenHeader("Podatki")
+            header()
         }
 
         item {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.extraLarge) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Lokalni podatki", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     DataLine("Zaključene vožnje", tripCount.toString())
                     DataLine("Priljubljene lokacije", savedPlaceCount.toString())
@@ -104,7 +106,7 @@ fun BackupScreen(
                     color = if (state.isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
                     shape = MaterialTheme.shapes.large,
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             message,
                             color = if (state.isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
@@ -122,19 +124,19 @@ fun BackupScreen(
                         exportLauncher.launch("kilometrina-backup-${LocalDate.now()}.json")
                     },
                     enabled = actionsEnabled,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 ) {
                     Text(if (state.working) "Obdelujem …" else "Izvozi varnostno kopijo")
                 }
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = { restoreLauncher.launch(arrayOf("application/json", "text/json", "text/plain", "application/octet-stream")) },
                     enabled = actionsEnabled,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 ) {
                     Text("Obnovi iz varnostne kopije")
                 }
                 if (state.hasPrevious) {
-                    OutlinedButton(onClick = viewModel::previewPrevious, enabled = actionsEnabled,
+                    FilledTonalButton(onClick = viewModel::previewPrevious, enabled = actionsEnabled,
                         modifier = Modifier.fillMaxWidth()) { Text("Vrni podatke pred zadnjo obnovitvijo") }
                     Text("Prejšnja kopija je shranjena samo v aplikaciji na tej napravi. Odstranitev aplikacije jo izbriše.",
                         style = MaterialTheme.typography.bodySmall)
@@ -144,13 +146,13 @@ fun BackupScreen(
 
         item {
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Zasebnost", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
                         "GPS lokacije, relacije, vozila in obračuni se obdelujejo lokalno. Aplikacija nima oglasov, analitike ali uporabniškega računa in podatkov ne pošilja razvijalcu.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = {
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_URL)))
                         },
@@ -164,7 +166,7 @@ fun BackupScreen(
 
         item {
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Samodejni Android backup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
                         "Aplikacija dovoljuje Android Auto Backup in prenos podatkov na nov telefon za lokalno bazo ter nastavitve. Ročni JSON backup ostaja priporočljiv pred večjimi spremembami ali menjavo telefona.",
@@ -177,7 +179,7 @@ fun BackupScreen(
         lastCrash?.let { crash ->
             item {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.extraLarge) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Zadnja nepričakovana napaka", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
                             crash.lineSequence().take(5).joinToString("\n"),
@@ -224,7 +226,7 @@ fun BackupScreen(
                     DataLine("Vozila", preview.vehicleCount.toString())
                     HorizontalDivider()
                     Text("Kopija bo zamenjala vse trenutne podatke in nastavitve. Trenutno: ${tripCountLabel(tripCount)}.")
-                    Text("Pred zamenjavo bo aplikacija shranila trenutno stanje. Vrneš ga lahko na zavihku Podatki do naslednje obnovitve.")
+                    Text("Pred zamenjavo bo aplikacija shranila trenutno stanje. Vrneš ga lahko pod Več → Podatki do naslednje obnovitve.")
                 }
             },
             confirmButton = {

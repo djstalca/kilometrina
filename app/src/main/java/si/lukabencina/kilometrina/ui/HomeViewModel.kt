@@ -8,18 +8,26 @@ import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.async
-import si.lukabencina.kilometrina.data.ExpenseEntity
 import si.lukabencina.kilometrina.KilometrinaApplication
 import si.lukabencina.kilometrina.data.AppSettings
 import si.lukabencina.kilometrina.data.AttachmentSummary
+import si.lukabencina.kilometrina.data.ExpenseEntity
+import si.lukabencina.kilometrina.data.LocationPointEntity
 import si.lukabencina.kilometrina.data.SavedPlace
 import si.lukabencina.kilometrina.data.TripEntity
 import si.lukabencina.kilometrina.data.Vehicle
@@ -47,6 +55,8 @@ data class HomeUiState(
     val trackingDiagnostics: TrackingDiagnosticsState = TrackingDiagnosticsState(),
     val attachments: List<AttachmentSummary> = emptyList(),
     val expenses: List<ExpenseEntity> = emptyList(),
+    /** A thinned GPS trace of [recentTrip] for the drawing on the home screen. */
+    val recentRoute: List<LocationPointEntity> = emptyList(),
 ) {
     val recentTrip: TripEntity?
         get() = trips.firstOrNull { it.endTime != null }
@@ -115,12 +125,24 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         TripData(active, trips, attachments, expenses)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val recentRoute = repository.trips
+        .map { trips -> trips.firstOrNull { it.endTime != null }?.id }
+        .distinctUntilChanged()
+        .mapLatest { id ->
+            val points = id?.let { runCatching { repository.getRoutePoints(it) }.getOrNull() }.orEmpty()
+            sanitizeAndSampleRoute(points, maxPoints = 200)
+        }
+        .onStart { emit(emptyList()) }
+        .flowOn(Dispatchers.Default)
+
     val uiState: StateFlow<HomeUiState> = combine(
         tripData,
         preferences,
         recoveryRequired,
         TrackingDiagnostics.state,
-    ) { tripDataValue, preferencesValue, recovery, diagnostics ->
+        recentRoute,
+    ) { tripDataValue, preferencesValue, recovery, diagnostics, route ->
         HomeUiState(
             activeTrip = tripDataValue.active,
             trips = tripDataValue.trips,
@@ -131,6 +153,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             trackingDiagnostics = diagnostics,
             attachments = tripDataValue.attachments,
             expenses = tripDataValue.expenses,
+            recentRoute = route,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 

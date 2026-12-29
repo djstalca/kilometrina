@@ -42,13 +42,13 @@ class HomeTransitionSafetyTest {
         } }
         compose.onNodeWithText("Nedokončana vožnja").assertExists()
         compose.runOnIdle { state.value=HomeUiState(trips=listOf(trip.copy(endTime=2000))) }
-        compose.onNodeWithText("Pripravljen").assertExists()
+        compose.onNodeWithText("Začni vožnjo").assertExists()
         // Exercise both directions, including another completion while animations run.
         repeat(3) {
             compose.runOnIdle { state.value=HomeUiState(activeTrip=trip) }
             compose.onNodeWithText("Vožnja v teku").assertExists()
             compose.runOnIdle { state.value=HomeUiState() }
-            compose.onNodeWithText("Pripravljen").assertExists()
+            compose.onNodeWithText("Začni vožnjo").assertExists()
         }
     }
 }

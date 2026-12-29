@@ -1,32 +1,34 @@
 package si.lukabencina.kilometrina.ui
 
-import kotlinx.coroutines.delay
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.relocation.BringIntoViewRequester
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -43,14 +45,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -64,17 +64,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDateTime
@@ -83,23 +83,25 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
-import si.lukabencina.kilometrina.data.AttachmentSummary
-import si.lukabencina.kilometrina.data.AppSettings
-import si.lukabencina.kilometrina.data.AttachmentInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import si.lukabencina.kilometrina.data.AppSettings
+import si.lukabencina.kilometrina.data.AttachmentInput
+import si.lukabencina.kilometrina.data.AttachmentSummary
 import si.lukabencina.kilometrina.data.SavedPlace
 import si.lukabencina.kilometrina.data.TripEntity
 import si.lukabencina.kilometrina.data.TripKinds
 import si.lukabencina.kilometrina.data.TripRouteCodec
-import si.lukabencina.kilometrina.data.routeStops
 import si.lukabencina.kilometrina.data.TripRules
 import si.lukabencina.kilometrina.data.Vehicle
 import si.lukabencina.kilometrina.data.VehicleState
+import si.lukabencina.kilometrina.data.routeStops
 
 private val slLocale = Locale.forLanguageTag("sl-SI")
+private val weekdayFormatter = DateTimeFormatter.ofPattern("EEE", slLocale)
 private val dateTimeFormatter = DateTimeFormatter.ofPattern("d. M. yyyy • HH:mm", slLocale)
 
 @Composable
@@ -217,7 +219,7 @@ fun TripsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
@@ -228,9 +230,10 @@ fun TripsScreen(
                 ) {
                     Icon(Icons.Outlined.FileDownload, contentDescription = "Izvozi izbrani mesec")
                 }
-                FilledTonalButton(
+                Button(
                     onClick = { showManualDialog = true },
-                    contentPadding = PaddingValues(start = 12.dp, end = 16.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(start = 14.dp, end = 18.dp),
                 ) {
                     Icon(Icons.Outlined.Add, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
@@ -240,34 +243,21 @@ fun TripsScreen(
         }
 
         item {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.extraLarge) {
-                Column(modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MonthPicker(selectedMonth, onMonthChange)
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        MetricText("Službene", summary.tripCount.toString(), Modifier.weight(1f))
-                        MetricText("Kilometri", formatKm(summary.distanceKm * 1000.0), Modifier.weight(1f))
-                        MetricText("Skupaj", formatMoney(summary.totalAmount), Modifier.weight(1f))
-                    }
-                    val extras = summary.parkingAmount + summary.tollsAmount
-                    if (extras > 0.0) {
-                        Text(
-                            "${formatMoney(summary.mileageAmount)} kilometrina + ${formatMoney(extras)} stroški",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+            val extras = summary.parkingAmount + summary.tollsAmount
+            MonthHero(
+                selectedMonth, onMonthChange,
+                amount = formatMoney(summary.totalAmount),
+                facts = "${tripCountLabel(summary.tripCount)}\n${formatKm(summary.distanceKm * 1000.0)}",
+                detail = if (extras > 0.0) "${formatMoney(summary.mileageAmount)} kilometrina + ${formatMoney(extras)} stroški" else null,
+            )
         }
 
         if (monthTrips.isEmpty()) {
             item {
-                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
-                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("V tem mesecu še ni voženj", fontWeight = FontWeight.SemiBold)
-                        Text("Začni GPS vožnjo na zavihku Domov ali jo dodaj ročno.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedButton(onClick = { showManualDialog = true }) { Text("Dodaj ročno") }
-                    }
+                Tile(Modifier.fillMaxWidth(), padding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("V tem mesecu še ni voženj", style = MaterialTheme.typography.titleMedium)
+                    Text("Začni GPS vožnjo na zavihku Domov ali jo dodaj ročno.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FilledTonalButton(onClick = { showManualDialog = true }) { Text("Dodaj ročno") }
                 }
             }
         } else {
@@ -381,75 +371,77 @@ private fun TripRow(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val extras = (trip.parkingCents.toLong() + trip.tollsCents.toLong()) / 100.0
-    Surface(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.large,
-    ) {
-        Column(modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${formatShortDay(trip.startTime)} • ${formatTime(trip.startTime)}–${trip.endTime?.let(::formatTime).orEmpty()}",
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Box {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Outlined.MoreVert, contentDescription = "Možnosti vožnje")
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        fun choose(action: () -> Unit) { menuOpen = false; action() }
-                        DropdownMenuItem(
-                            text = { Text("Uredi vožnjo") },
-                            leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-                            onClick = { choose(onEdit) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Dodaj prilogo") },
-                            leadingIcon = { Icon(Icons.Outlined.AttachFile, contentDescription = null) },
-                            onClick = { choose(onAttach) },
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Izbriši vožnjo") },
-                            leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
-                            colors = MenuDefaults.itemColors(
-                                textColor = MaterialTheme.colorScheme.error,
-                                leadingIconColor = MaterialTheme.colorScheme.error,
-                            ),
-                            onClick = { choose(onDelete) },
-                        )
-                    }
-                }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Tile(Modifier.fillMaxWidth(), onClick = onOpen, padding = PaddingValues(start = 12.dp, top = 12.dp, bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.Top) {
+            val started = fromEpochMillis(trip.startTime)
+            Column(
+                Modifier.widthIn(min = 52.dp).background(tileTint(), MaterialTheme.shapes.medium).padding(horizontal = 6.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(started.dayOfMonth.toString(), style = MaterialTheme.typography.titleLarge)
+                Text(started.format(weekdayFormatter).trimEnd('.'), style = MaterialTheme.typography.labelSmall, color = muted)
             }
-            Column(modifier = Modifier.padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(formatTripRoute(trip), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).padding(start = 12.dp, top = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(formatTripRoute(trip), style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "${formatKm(trip.distanceMeters)}, ${formatTime(trip.startTime)}–${trip.endTime?.let(::formatTime).orEmpty()}",
+                    style = MaterialTheme.typography.bodyMedium, color = muted,
+                )
                 Text(
                     listOf(trip.purpose, trip.description).filter { it.isNotBlank() }.joinToString(" • "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 val details = buildList {
                     if (trip.tripKind == TripKinds.PRIVATE) add("Zasebna")
                     if (trip.registrationPlate.isNotBlank()) add(trip.registrationPlate)
                     if (attachmentCount > 0) add(attachmentCountLabel(attachmentCount))
                 }
-                if (details.isNotEmpty()) {
-                    Text(details.joinToString(" • "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                if (details.isNotEmpty()) Text(details.joinToString(" • "), style = MaterialTheme.typography.labelMedium, color = muted)
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "Možnosti vožnje")
                 }
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onExpenses, contentPadding = PaddingValues(0.dp)) {
-                        Text(if (extras > 0.0) "Stroški ${formatMoney(extras)}" else "Dodaj strošek")
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Text(formatKm(trip.distanceMeters), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.width(12.dp))
-                    Text(formatMoney(tripTotalCost(trip)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    fun choose(action: () -> Unit) { menuOpen = false; action() }
+                    DropdownMenuItem(
+                        text = { Text("Uredi vožnjo") },
+                        leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                        onClick = { choose(onEdit) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Dodaj prilogo") },
+                        leadingIcon = { Icon(Icons.Outlined.AttachFile, contentDescription = null) },
+                        onClick = { choose(onAttach) },
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Izbriši vožnjo") },
+                        leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+                        colors = MenuDefaults.itemColors(
+                            textColor = MaterialTheme.colorScheme.error,
+                            leadingIconColor = MaterialTheme.colorScheme.error,
+                        ),
+                        onClick = { choose(onDelete) },
+                    )
                 }
             }
+        }
+        // With a large font the amount moves below the button instead of being cut in two.
+        FlowRow(
+            Modifier.fillMaxWidth().padding(start = 64.dp, end = 18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(onClick = onExpenses, shape = CircleShape, color = tileTint(), contentColor = MaterialTheme.colorScheme.primary) {
+                Text(
+                    if (extras > 0.0) "Stroški ${formatMoney(extras)}" else "Dodaj strošek",
+                    Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+            Text(formatMoney(tripTotalCost(trip)), Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.titleLarge, softWrap = false)
         }
     }
 }
@@ -668,7 +660,7 @@ internal fun EditTripDialog(
             onRatePerKmChange = { ratePerKm = it; rateChanged = true },
             costs = {
                 CostLine("Stroški", (trip.parkingCents.toLong() + trip.tollsCents.toLong()) / 100.0)
-                OutlinedButton(onClick = onExpenses, modifier = Modifier.fillMaxWidth()) {
+                FilledTonalButton(onClick = onExpenses, modifier = Modifier.fillMaxWidth()) {
                     Text(if (trip.parkingCents + trip.tollsCents > 0) "Uredi stroške" else "Dodaj strošek")
                 }
             },
@@ -717,7 +709,7 @@ private fun TripEditorDialog(
                 .imePadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             shape = MaterialTheme.shapes.extraLarge,
-            tonalElevation = 6.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             Column {
                 Text(
@@ -809,20 +801,18 @@ private fun TripFormFields(
         DateTimeField("Odhod", startDateTime, onStartDateTimeChange)
         DateTimeField("Prihod", endDateTime, onEndDateTimeChange)
 
-        OutlinedTextField(
+        FormField(
             value = purpose,
             onValueChange = { onPurposeChange(it.take(200)) },
-            label = { Text("Namen poti") },
-            supportingText = { Text("Razlog službene poti, npr. servis, montaža ali obisk stranke.") },
-            modifier = Modifier.fillMaxWidth(),
+            label = "Namen poti",
+            supportingText = "Razlog službene poti, npr. servis, montaža ali obisk stranke.",
             singleLine = true,
         )
-        OutlinedTextField(
+        FormField(
             value = description,
             onValueChange = { onDescriptionChange(it.take(500)) },
-            label = { Text("Opis vožnje") },
-            supportingText = { Text("Kratek opis, kaj si na tej vožnji opravil.") },
-            modifier = Modifier.fillMaxWidth(),
+            label = "Opis vožnje",
+            supportingText = "Kratek opis, kaj si na tej vožnji opravil.",
             minLines = 2,
             maxLines = 4,
         )
@@ -884,7 +874,7 @@ private fun TripFormFields(
             }
         }
 
-        OutlinedButton(
+        FilledTonalButton(
             onClick = { onRouteStopsChange(routeStops + "") },
             enabled = routeStops.size < TripRouteCodec.MAX_STOPS,
         ) {
@@ -905,7 +895,7 @@ private fun TripFormFields(
         Text("Vozilo", style = MaterialTheme.typography.labelLarge)
         if (vehicles.isEmpty()) {
             Text(
-                "Ni dodanega vozila. Dodaš ga lahko v Nastavitvah.",
+                "Ni dodanega vozila. Dodaš ga lahko pod Več → Nastavitve.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -921,12 +911,12 @@ private fun TripFormFields(
             }
         }
 
-        OutlinedTextField(value = distanceKm, onValueChange = onDistanceKmChange, label = { Text("Kilometri") }, suffix = { Text("km") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(value = ratePerKm, onValueChange = onRatePerKmChange, label = { Text("Postavka") }, suffix = { Text("€/km") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(), singleLine = true)
+        FormField(value = distanceKm, onValueChange = onDistanceKmChange, label = "Kilometri", suffix = "km", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+        FormField(value = ratePerKm, onValueChange = onRatePerKmChange, label = "Postavka", suffix = "€/km", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
         // An existing trip has itemised costs with receipts, so its totals are not typed in here.
         if (costs != null) costs() else {
-            OutlinedTextField(value = parking, onValueChange = onParkingChange, label = { Text("Parkirnina") }, suffix = { Text("€") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(), singleLine = true)
-            OutlinedTextField(value = tolls, onValueChange = onTollsChange, label = { Text("Cestnina") }, suffix = { Text("€") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(), singleLine = true)
+            FormField(value = parking, onValueChange = onParkingChange, label = "Parkirnina", suffix = "€", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+            FormField(value = tolls, onValueChange = onTollsChange, label = "Cestnina", suffix = "€", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
         }
     }
 }
@@ -950,11 +940,11 @@ private fun LocationField(
         }
     }
     Column(Modifier.bringIntoViewRequester(visibility), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedTextField(
+        FormField(
             value = value,
             onValueChange = { onValueChange(it.take(TripRouteCodec.MAX_ADDRESS_LENGTH)) },
-            label = { Text(label) },
-            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+            label = label,
+            modifier = Modifier.onFocusChanged { focused = it.isFocused },
             singleLine = true,
         )
         if (focused) {
@@ -1020,7 +1010,7 @@ private fun DateTimeField(label: String, value: LocalDateTime, onValueChange: (L
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge)
-        OutlinedButton(
+        FilledTonalButton(
             onClick = {
                 DatePickerDialog(
                     context,

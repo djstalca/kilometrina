@@ -21,8 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CenterFocusStrong
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,13 +45,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.ln
+import kotlin.math.min
+import kotlin.math.tan
 import kotlinx.coroutines.launch
 import org.maplibre.compose.camera.rememberCameraState
 import org.maplibre.compose.expressions.dsl.const
@@ -67,13 +76,8 @@ import org.maplibre.spatialk.geojson.BoundingBox
 import si.lukabencina.kilometrina.data.AttachmentSummary
 import si.lukabencina.kilometrina.data.GpsQuality
 import si.lukabencina.kilometrina.data.LocationPointEntity
-import si.lukabencina.kilometrina.data.TripKinds
 import si.lukabencina.kilometrina.data.TripEntity
-import java.util.Locale
-import kotlin.math.ceil
-import kotlin.math.ln
-import kotlin.math.min
-import kotlin.math.tan
+import si.lukabencina.kilometrina.data.TripKinds
 
 @Composable
 fun TripDetailDialog(
@@ -100,7 +104,6 @@ fun TripDetailDialog(
         Surface(
             modifier = Modifier.fillMaxWidth().heightIn(max = 760.dp),
             shape = MaterialTheme.shapes.extraLarge,
-            tonalElevation = 6.dp,
         ) {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
@@ -318,7 +321,7 @@ private fun RouteMap(points: List<LocationPointEntity>) {
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest),
         ) {
             if (mapFailed) {
-                RouteCanvasFallback(sampled, Modifier.fillMaxSize())
+                RouteTrace(sampled, Modifier.fillMaxSize().padding(16.dp))
             } else {
                 MaplibreMap(
                     modifier = Modifier.fillMaxSize(),
@@ -393,16 +396,16 @@ private fun RouteMap(points: List<LocationPointEntity>) {
     }
 }
 
-private fun sanitizeAndSampleRoute(points: List<LocationPointEntity>): List<LocationPointEntity> {
+internal fun sanitizeAndSampleRoute(points: List<LocationPointEntity>, maxPoints: Int = 2_000): List<LocationPointEntity> {
     val valid = points
         .asSequence()
         .filter { it.lat.isFinite() && it.lon.isFinite() }
         .filter { it.lat in -85.05112878..85.05112878 && it.lon in -180.0..180.0 }
         .sortedBy { it.timestamp }
         .toList()
-    if (valid.size <= 2_000) return valid
+    if (valid.size <= maxPoints) return valid
 
-    val step = ceil((valid.size - 1) / 1_999.0).toInt().coerceAtLeast(1)
+    val step = ceil((valid.size - 1) / (maxPoints - 1.0)).toInt().coerceAtLeast(1)
     return valid.filterIndexed { index, _ -> index % step == 0 || index == valid.lastIndex }
 }
 
@@ -429,11 +432,17 @@ private fun routeBounds(points: List<LocationPointEntity>): BoundingBox {
     )
 }
 
+/** The GPS trace on its own, without map tiles or a network. */
 @Composable
-private fun RouteCanvasFallback(points: List<LocationPointEntity>, modifier: Modifier = Modifier) {
+internal fun RouteTrace(
+    points: List<LocationPointEntity>,
+    modifier: Modifier = Modifier,
+    startColor: Color = MaterialTheme.colorScheme.tertiary,
+    endColor: Color = MaterialTheme.colorScheme.error,
+    stroke: Dp = 3.dp,
+    radius: Dp = 5.dp,
+) {
     val routeColor = MaterialTheme.colorScheme.primary
-    val startColor = MaterialTheme.colorScheme.tertiary
-    val endColor = MaterialTheme.colorScheme.error
 
     Canvas(modifier = modifier) {
         if (points.size < 2) return@Canvas
@@ -452,7 +461,7 @@ private fun RouteCanvasFallback(points: List<LocationPointEntity>, modifier: Mod
         val maxY = ys.maxOrNull() ?: return@Canvas
         val dx = (maxX - minX).coerceAtLeast(1e-9)
         val dy = (maxY - minY).coerceAtLeast(1e-9)
-        val margin = 28f
+        val margin = radius.toPx()
         val usableWidth = (size.width - margin * 2f).coerceAtLeast(1f)
         val usableHeight = (size.height - margin * 2f).coerceAtLeast(1f)
         val fitScale = min(usableWidth / dx.toFloat(), usableHeight / dy.toFloat())
@@ -474,9 +483,9 @@ private fun RouteCanvasFallback(points: List<LocationPointEntity>, modifier: Mod
                 val p = projected(i)
                 path.lineTo(p.x, p.y)
             }
-            drawPath(path, routeColor, style = Stroke(width = 5f))
-            drawCircle(startColor, radius = 8f, center = first)
-            drawCircle(endColor, radius = 8f, center = projected(points.lastIndex))
+            drawPath(path, routeColor, style = Stroke(stroke.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawCircle(startColor, radius.toPx(), first)
+            drawCircle(endColor, radius.toPx(), projected(points.lastIndex))
         }
     }
 }

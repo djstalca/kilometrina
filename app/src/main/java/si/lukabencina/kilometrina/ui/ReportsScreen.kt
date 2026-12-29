@@ -1,5 +1,7 @@
 package si.lukabencina.kilometrina.ui
 
+import android.content.ActivityNotFoundException
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -15,26 +17,25 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Email
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,17 +49,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.io.OutputStream
 import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import si.lukabencina.kilometrina.data.AppSettings
 import si.lukabencina.kilometrina.data.AttachmentSummary
 import si.lukabencina.kilometrina.data.ReportExportSnapshot
-import android.content.ActivityNotFoundException
-import android.net.Uri
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import java.io.OutputStream
 import si.lukabencina.kilometrina.data.TripEntity
 import si.lukabencina.kilometrina.data.TripKinds
 
@@ -223,36 +222,39 @@ fun ReportsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item { ScreenHeader("Poročila") }
 
         // The monthly report is the usual task here; yearly statistics follow below.
         item {
+            MonthHero(
+                selectedMonth,
+                onMonthChange = {
+                    if (!exporting) {
+                        savedFile = null
+                        onMonthChange(it)
+                    }
+                },
+                amount = formatMoney(summary.totalAmount),
+                facts = "${tripCountLabel(summary.tripCount)}\n${formatKm(summary.distanceKm * 1000.0)}",
+                detail = "Skupaj povračilo",
+            )
+        }
+
+        item {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.extraLarge) {
-                Column(modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MonthPicker(selectedMonth) {
-                        if (!exporting) {
-                            savedFile = null
-                            onMonthChange(it)
-                        }
-                    }
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        MetricText("Vožnje", summary.tripCount.toString(), Modifier.weight(1f))
-                        MetricText("Kilometri", String.format(reportLocale, "%.1f km", summary.distanceKm), Modifier.weight(1f))
-                        MetricText("Kilometrina", formatMoney(summary.mileageAmount), Modifier.weight(1f))
-                    }
-                    HorizontalDivider()
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CostLine("Kilometrina", summary.mileageAmount)
                     CostLine("Parkirnine", summary.parkingAmount)
                     CostLine("Cestnine", summary.tollsAmount)
-                    CostLine("Skupaj povračilo", summary.totalAmount, emphasized = true)
 
                     Button(
                         onClick = { email() },
                         enabled = monthTrips.isNotEmpty() && !exporting,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                        shape = MaterialTheme.shapes.medium,
                     ) {
                         Icon(Icons.Outlined.Email, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
@@ -261,8 +263,8 @@ fun ReportsScreen(
                     FilledTonalButton(
                         onClick = { packageLauncher.launch("kilometrina-${selectedMonth}-oddaja.zip") },
                         enabled = monthTrips.isNotEmpty() && !exporting,
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        shape = MaterialTheme.shapes.medium,
                     ) {
                         Icon(Icons.Outlined.Archive, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
@@ -275,7 +277,7 @@ fun ReportsScreen(
                         color = if (savedFile != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = { pdfLauncher.launch("kilometrina-${selectedMonth}.pdf") },
                             enabled = monthTrips.isNotEmpty() && !exporting,
                             contentPadding = PaddingValues(horizontal = 8.dp),
@@ -283,7 +285,7 @@ fun ReportsScreen(
                         ) {
                             Text("PDF")
                         }
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = { excelLauncher.launch("kilometrina-${selectedMonth}.xlsx") },
                             enabled = monthTrips.isNotEmpty() && !exporting,
                             contentPadding = PaddingValues(horizontal = 8.dp),
@@ -291,7 +293,7 @@ fun ReportsScreen(
                         ) {
                             Text("Excel")
                         }
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = { csvLauncher.launch("kilometrina-${selectedMonth}.csv") },
                             enabled = monthTrips.isNotEmpty() && !exporting,
                             contentPadding = PaddingValues(horizontal = 8.dp),
@@ -306,14 +308,14 @@ fun ReportsScreen(
 
         item {
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Podatki na poročilu", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     InfoLine("Voznik", settings.driverName)
                     InfoLine("Podjetje", settings.companyName)
                     InfoLine("Vozila", monthVehicles.joinToString("\n"))
                     if (settings.driverName.isBlank()) {
                         Text(
-                            "V Nastavitvah dopolni ime voznika.",
+                            "Pod Več → Nastavitve dopolni ime voznika.",
                             color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -330,7 +332,7 @@ fun ReportsScreen(
         }
 
         item {
-            Text("Letni pregled", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Letni pregled", Modifier.padding(start = 4.dp, top = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         }
 
         item {
@@ -363,7 +365,7 @@ fun ReportsScreen(
 @Composable
 private fun StatisticsList(title: String, rows: List<Triple<String, String, Double>>) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             rows.forEach { (name, detail, amount) ->
                 Row(modifier = Modifier.fillMaxWidth()) {
@@ -387,7 +389,7 @@ private fun YearStatisticsCard(
 ) {
     val maxKm = statistics.months.maxOfOrNull { it.distanceKm }?.coerceAtLeast(1.0) ?: 1.0
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.extraLarge) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

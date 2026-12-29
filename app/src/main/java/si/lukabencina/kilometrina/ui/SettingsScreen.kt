@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,11 +28,10 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -67,6 +67,7 @@ fun SettingsScreen(
     onSaveVehicle: (Vehicle, Boolean) -> Unit,
     onDeleteVehicle: (String) -> Unit,
     onSetDefaultVehicle: (String) -> Unit,
+    header: @Composable () -> Unit = { ScreenHeader("Nastavitve") },
 ) {
     var rateText by rememberSaveable { mutableStateOf("") }
     var purpose by rememberSaveable { mutableStateOf("") }
@@ -123,40 +124,39 @@ fun SettingsScreen(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        ScreenHeader("Nastavitve")
+        header()
 
         SettingsCard("Obračun in poročila") {
-            OutlinedTextField(
+            FormField(
                 value = rateText,
                 onValueChange = {
                     rateText = it.filter { c -> c.isDigit() || c == ',' || c == '.' }.take(6)
                     saved = false
                     dirty = true
                 },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Postavka na kilometer") },
-                suffix = { Text("€/km") },
+                label = "Postavka na kilometer",
+                suffix = "€/km",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 isError = rateText.isNotBlank() && parsedRate == null,
             )
-            OutlinedTextField(
+            FormField(
                 value = purpose,
                 onValueChange = { purpose = it.take(80); saved = false; dirty = true },
-                modifier = Modifier.fillMaxWidth(), label = { Text("Privzeti namen poti") }, singleLine = true,
+                label = "Privzeti namen poti", singleLine = true,
             )
-            OutlinedTextField(
+            FormField(
                 value = driverName,
                 onValueChange = { driverName = it.take(80); saved = false; dirty = true },
-                modifier = Modifier.fillMaxWidth(), label = { Text("Voznik") }, placeholder = { Text("Ime in priimek") }, singleLine = true,
+                label = "Voznik", placeholder = "Ime in priimek", singleLine = true,
             )
-            OutlinedTextField(
+            FormField(
                 value = companyName,
                 onValueChange = { companyName = it.take(100); saved = false; dirty = true },
-                modifier = Modifier.fillMaxWidth(), label = { Text("Podjetje (neobvezno)") }, singleLine = true,
+                label = "Podjetje (neobvezno)", singleLine = true,
             )
             Button(
                 onClick = {
@@ -165,7 +165,7 @@ fun SettingsScreen(
                     saved = true
                 },
                 enabled = valid,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             ) { Text(if (saved) "Shranjeno" else "Shrani nastavitve") }
         }
 
@@ -233,7 +233,7 @@ fun SettingsScreen(
             } else {
                 vehicleState.vehicles.forEach { vehicle ->
                     val isDefault = vehicle.id == vehicleState.defaultVehicle?.id
-                    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large) {
+                    Surface(color = tileTint(), shape = MaterialTheme.shapes.medium) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -253,7 +253,7 @@ fun SettingsScreen(
                     }
                 }
             }
-            OutlinedButton(onClick = { showNewVehicleDialog = true }, modifier = Modifier.fillMaxWidth()) {
+            FilledTonalButton(onClick = { showNewVehicleDialog = true }, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Outlined.Add, contentDescription = null)
                 Text(" Dodaj vozilo")
             }
@@ -264,7 +264,7 @@ fun SettingsScreen(
                 Text("Stranke, pisarna, dom in druge pogoste točke.", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
             savedPlaces.forEach { place ->
-                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large) {
+                Surface(color = tileTint(), shape = MaterialTheme.shapes.medium) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -282,7 +282,7 @@ fun SettingsScreen(
                 }
             }
             if (savedPlaces.isEmpty()) Text("Dodaj prvo lokacijo, da jo lahko izbereš z enim dotikom pri ročnem vnosu.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(onClick = { showNewPlaceDialog = true }, modifier = Modifier.fillMaxWidth()) {
+            FilledTonalButton(onClick = { showNewPlaceDialog = true }, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Outlined.Add, contentDescription = null)
                 Text(" Dodaj lokacijo")
             }
@@ -296,7 +296,7 @@ fun SettingsScreen(
         InfoCard(
             icon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
             title = "Podatki ostanejo tvoji",
-            text = "Vožnje, vozila in lokacije so lokalni. V zavihku Podatki lahko narediš popolno varnostno kopijo.",
+            text = "Vožnje, vozila in lokacije so lokalni. Pod Več → Podatki lahko narediš popolno varnostno kopijo.",
         )
     }
 
@@ -342,7 +342,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.extraLarge) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             content()
         }
@@ -364,8 +364,8 @@ private fun VehicleDialog(
         title = { Text(if (vehicle == null) "Novo vozilo" else "Uredi vozilo") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it.take(100) }, label = { Text("Vozilo") }, placeholder = { Text("npr. VW Passat") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(value = registration, onValueChange = { registration = it.uppercase().take(24) }, label = { Text("Registrska oznaka") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                FormField(value = name, onValueChange = { name = it.take(100) }, label = "Vozilo", placeholder = "npr. VW Passat", singleLine = true)
+                FormField(value = registration, onValueChange = { registration = it.uppercase().take(24) }, label = "Registrska oznaka", singleLine = true)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Privzeto vozilo")
                     Switch(checked = makeDefault, onCheckedChange = { makeDefault = it })
@@ -403,17 +403,16 @@ private fun SavedPlaceDialog(place: SavedPlace?, onDismiss: () -> Unit, onSave: 
         title = { Text(if (place == null) "Nova lokacija" else "Uredi lokacijo") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text("Ime ali stranka") }, placeholder = { Text("npr. Prodent") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(value = address, onValueChange = { address = it.take(160) }, label = { Text("Naslov") }, placeholder = { Text("Ulica, kraj") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(value = defaultPurpose, onValueChange = { defaultPurpose = it.take(80) }, label = { Text("Privzeti namen (neobvezno)") }, placeholder = { Text("npr. Obisk stranke") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(
+                FormField(value = name, onValueChange = { name = it.take(60) }, label = "Ime ali stranka", placeholder = "npr. Prodent", singleLine = true)
+                FormField(value = address, onValueChange = { address = it.take(160) }, label = "Naslov", placeholder = "Ulica, kraj", singleLine = true)
+                FormField(value = defaultPurpose, onValueChange = { defaultPurpose = it.take(80) }, label = "Privzeti namen (neobvezno)", placeholder = "npr. Obisk stranke", singleLine = true)
+                FormField(
                     value = radiusText,
                     onValueChange = { radiusText = it.filter(Char::isDigit).take(4) },
-                    label = { Text("Radij prepoznave") },
-                    suffix = { Text("m") },
-                    supportingText = { Text("Aplikacija uporabi to ime, ko GPS pade znotraj tega območja.") },
+                    label = "Radij prepoznave",
+                    suffix = "m",
+                    supportingText = "Aplikacija uporabi to ime, ko GPS pade znotraj tega območja.",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     isError = radius != null && radius !in 100..1500,
                 )
@@ -444,7 +443,7 @@ private fun SavedPlaceDialog(place: SavedPlace?, onDismiss: () -> Unit, onSave: 
 @Composable
 private fun InfoCard(icon: @Composable () -> Unit, title: String, text: String) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             icon()
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)

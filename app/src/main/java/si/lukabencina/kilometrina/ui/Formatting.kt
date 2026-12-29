@@ -1,25 +1,30 @@
 package si.lukabencina.kilometrina.ui
 
-import si.lukabencina.kilometrina.data.TripEntity
-import si.lukabencina.kilometrina.data.TripKinds
-import si.lukabencina.kilometrina.data.routeAddresses
-import java.text.NumberFormat
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.text.NumberFormat
 import java.time.Instant
+import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import si.lukabencina.kilometrina.data.TripEntity
+import si.lukabencina.kilometrina.data.TripKinds
+import si.lukabencina.kilometrina.data.routeAddresses
 
 private val slLocale = Locale.forLanguageTag("sl-SI")
 private val dateFormatter = DateTimeFormatter.ofPattern("d. M. yyyy", slLocale)
 private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm", slLocale)
 private val shortDayFormatter = DateTimeFormatter.ofPattern("EEE, d. M.", slLocale)
+private val todayFormatter = DateTimeFormatter.ofPattern("EEEE, d. LLLL", slLocale)
 private val monthFormatter = DateTimeFormatter.ofPattern("LLLL yyyy", slLocale)
 
 fun formatShortDay(epochMillis: Long): String =
     Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).format(shortDayFormatter).replaceFirstChar { it.uppercase() }
+
+/** Today in the nominative month form used in dates, e.g. "Torek, 29. december". */
+fun formatToday(): String = LocalDate.now().format(todayFormatter).replaceFirstChar { it.uppercase() }
 
 fun formatMonth(month: YearMonth): String = month.atDay(1).format(monthFormatter).replaceFirstChar { it.uppercase() }
 

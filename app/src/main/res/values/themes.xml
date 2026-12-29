@@ -6,6 +6,7 @@
     </style>
 
     <style name="Theme.Kilometrina.App" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@color/ic_launcher_background</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

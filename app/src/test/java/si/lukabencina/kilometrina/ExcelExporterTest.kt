@@ -72,26 +72,33 @@ class ExcelExporterTest {
         assertEquals("Vožnje", (sheets.item(0) as Element).getAttribute("name"))
         assertFalse(trips.documentElement.textContent.contains("SKRITO"))
         assertFalse(trips.documentElement.textContent.contains("€/km"))
-        assertEquals("A4", (trips.getElementsByTagName("pane").item(0) as Element).getAttribute("topLeftCell"))
-        assertEquals("Podjetje & partnerji", trips.cell("E2").textContent)
-        assertEquals("Kranj → Škofja Loka → Ljubljana", trips.cell("D4").textContent)
-        assertEquals(month.atDay(8).toEpochDay() + 25569, trips.number("A4").toLong())
-        assertEquals(9.5 / 24, trips.number("B4"), 1e-10)
-        assertEquals(65.5, trips.number("H6"), 0.0)
-        assertEquals(15.27, trips.number("I4"), 0.0)
-        assertEquals(28.17, trips.number("I6"), 0.0)
-        assertEquals(2.5, trips.number("J6"), 0.0)
-        assertEquals(7.0, trips.number("K6"), 0.0)
-        assertEquals(37.67, trips.number("L6"), 0.0)
+        assertEquals("A8", (trips.getElementsByTagName("pane").item(0) as Element).getAttribute("topLeftCell"))
+        assertEquals("December 2026", trips.cell("B2").textContent)
+        assertEquals("Podjetje & partnerji", trips.cell("B4").textContent)
+        assertEquals("Testno vozilo LJ-001", trips.cell("B5").textContent)
+        assertEquals(listOf("Datum", "Čas odhoda", "Čas prihoda", "Odhod", "Postanki", "Prihod", "Relacija", "Namen", "Opis", "Vozilo",
+            "Registrska oznaka", "Kilometri", "Kilometrina EUR", "Parkirnina EUR", "Cestnina EUR", "Skupaj EUR"),
+            ('A'..'P').map { trips.cell("${it}7").textContent })
+        assertEquals(month.atDay(8).toEpochDay() + 25569, trips.number("A8").toLong())
+        assertEquals(9.5 / 24, trips.number("B8"), 1e-10)
+        assertEquals(listOf("Kranj", "Škofja Loka", "Ljubljana", "Kranj → Škofja Loka → Ljubljana", "Obisk stranke", "Servis opreme",
+            "Testno vozilo", "LJ-001"), ('D'..'K').map { trips.cell("${it}8").textContent })
+        assertEquals(15.27, trips.number("M8"), 0.0)
+        assertEquals("Skupaj (2 vožnji)", trips.cell("A10").textContent)
+        assertEquals(65.5, trips.number("L10"), 0.0)
+        assertEquals(28.17, trips.number("M10"), 0.0)
+        assertEquals(2.5, trips.number("N10"), 0.0)
+        assertEquals(7.0, trips.number("O10"), 0.0)
+        assertEquals(37.67, trips.number("P10"), 0.0)
     }
 
     @Test fun legacyCostsAndUserTextAreSafeAndReadable() {
         val text = "=1+2 & <račun> Ž\u0002"
         val book = workbook(listOf(trip.copy(description = text)))
         val trips = book.getValue("xl/worksheets/sheet1.xml")
-        assertEquals("inlineStr", trips.cell("F4").getAttribute("t"))
-        assertEquals(text.dropLast(1), trips.cell("F4").textContent)
+        assertEquals("inlineStr", trips.cell("I8").getAttribute("t"))
+        assertEquals(text.dropLast(1), trips.cell("I8").textContent)
         assertEquals(0, trips.getElementsByTagName("f").length)
-        assertEquals(9.5, trips.number("J4") + trips.number("K4"), 0.0)
+        assertEquals(9.5, trips.number("N8") + trips.number("O8"), 0.0)
     }
 }

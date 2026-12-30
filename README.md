@@ -2,7 +2,7 @@
 
 Native Android aplikacija za beleženje službenih voženj, dejansko GPS kilometrino, stroške in poročila.
 
-## Kilometrina 1.1.14
+## Kilometrina 1.1.15
 
 - takojšen začetek vožnje tudi v garaži in samodejno merjenje razdalje od prve zanesljive lokacije GPS,
 - foreground location service z vidnim obvestilom tudi pri ugasnjenem zaslonu,

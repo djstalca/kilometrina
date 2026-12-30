@@ -5,6 +5,7 @@ import android.os.StrictMode
 import si.lukabencina.kilometrina.data.AppDatabase
 import si.lukabencina.kilometrina.data.BackupRepository
 import si.lukabencina.kilometrina.data.CalendarSuggestionRepository
+import si.lukabencina.kilometrina.data.ClinicRegister
 import si.lukabencina.kilometrina.data.SavedPlaceRepository
 import si.lukabencina.kilometrina.data.SettingsRepository
 import si.lukabencina.kilometrina.data.TripRepository
@@ -17,6 +18,9 @@ class KilometrinaApplication : Application() {
     val savedPlaceRepository by lazy { SavedPlaceRepository(this) }
     val vehicleRepository by lazy { VehicleRepository(this) }
     val calendarSuggestionRepository by lazy { CalendarSuggestionRepository(this) }
+    val clinicRegister by lazy {
+        ClinicRegister.parse(assets.open(ClinicRegister.ASSET).bufferedReader().use { it.readText() })
+    }
     val tripRepository by lazy {
         TripRepository(
             context = this,

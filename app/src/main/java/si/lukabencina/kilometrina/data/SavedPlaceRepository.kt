@@ -4,6 +4,7 @@ import android.content.Context
 import android.location.Geocoder
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.nio.charset.StandardCharsets
@@ -22,6 +23,8 @@ import kotlinx.coroutines.withContext
 
 private val Context.savedPlacesDataStore by preferencesDataStore(name = "saved_places")
 
+data class PlacePoint(val lat: Double, val lon: Double)
+
 data class SavedPlace(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -30,9 +33,17 @@ data class SavedPlace(
     val lat: Double? = null,
     val lon: Double? = null,
     val matchRadiusMeters: Int = 250,
+    /** Other points the user confirmed as this place, such as a second car park. */
+    val extraPoints: List<PlacePoint> = emptyList(),
 ) {
     val hasCoordinates: Boolean
         get() = lat != null && lon != null && lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
+
+    /** Distance to the nearest known point of this place, or null while none is known. */
+    fun distanceTo(lat: Double, lon: Double): Double? {
+        val main = if (hasCoordinates) listOf(PlacePoint(requireNotNull(this.lat), requireNotNull(this.lon))) else emptyList()
+        return (main + extraPoints).minOfOrNull { SavedPlaceRepository.distanceMeters(lat, lon, it.lat, it.lon) }
+    }
 }
 
 data class SavedPlaceMatch(
@@ -63,10 +74,62 @@ internal fun repairProdentPair(places: List<SavedPlace>): List<SavedPlace> {
 class SavedPlaceRepository(private val context: Context) {
     private val placesKey = stringSetPreferencesKey("places")
     private val defaultsSeededKey = booleanPreferencesKey("defaults_seeded_v1")
+    private val unknownKey = stringPreferencesKey("unknown_locations_v1")
+    private val ignoredKey = stringPreferencesKey("ignored_points_v1")
 
     val places: Flow<List<SavedPlace>> = context.savedPlacesDataStore.data.map { prefs ->
         repairProdentPair(prefs[placesKey].orEmpty().mapNotNull(SavedPlaceCodec::decode))
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }
+
+    /** Points from finished trips that still need a name, oldest first. */
+    val unknownLocations: Flow<List<UnknownLocation>> =
+        context.savedPlacesDataStore.data.map { UnknownLocationCodec.decode(it[unknownKey]) }
+
+    val ignoredPointCount: Flow<Int> =
+        context.savedPlacesDataStore.data.map { decodePoints(it[ignoredKey].orEmpty()).size }
+
+    suspend fun addUnknownLocations(items: List<UnknownLocation>) {
+        if (items.isEmpty()) return
+        context.savedPlacesDataStore.edit { prefs ->
+            val ignored = decodePoints(prefs[ignoredKey].orEmpty())
+            val fresh = items.filterNot { item -> ignored.any { isSamePoint(item, it.lat, it.lon) } }
+            prefs[unknownKey] = UnknownLocationCodec.encode((UnknownLocationCodec.decode(prefs[unknownKey]) + fresh).takeLast(MAX_UNKNOWN))
+        }
+    }
+
+    suspend fun removeUnknownLocations(items: Collection<UnknownLocation>) {
+        if (items.isEmpty()) return
+        context.savedPlacesDataStore.edit { prefs ->
+            prefs[unknownKey] = UnknownLocationCodec.encode(UnknownLocationCodec.decode(prefs[unknownKey]) - items.toSet())
+        }
+    }
+
+    /** Drop the question for this point on all trips; with [forever] later visits do not ask either. */
+    suspend fun skipUnknownLocation(location: UnknownLocation, forever: Boolean) {
+        context.savedPlacesDataStore.edit { prefs ->
+            prefs[unknownKey] = UnknownLocationCodec.encode(
+                UnknownLocationCodec.decode(prefs[unknownKey]).filterNot { isSamePoint(it, location.lat, location.lon) },
+            )
+            if (forever) prefs[ignoredKey] = encodePoints(
+                (decodePoints(prefs[ignoredKey].orEmpty()) + PlacePoint(location.lat, location.lon)).takeLast(MAX_IGNORED),
+            )
+        }
+    }
+
+    /** Ask again about every point silenced with "forever". */
+    suspend fun forgetIgnoredPoints() {
+        context.savedPlacesDataStore.edit { it.remove(ignoredKey) }
+    }
+
+    /** Save the point under a new name, or add it to the place that already has this id or name. */
+    suspend fun learnPlace(location: UnknownLocation, name: String, placeId: String?) {
+        context.savedPlacesDataStore.edit { prefs ->
+            val current = repairProdentPair(prefs[placesKey].orEmpty().mapNotNull(SavedPlaceCodec::decode))
+            val learned = requireNotNull(normalize(learn(current, location, name, placeId))) { "Vnesi ime lokacije." }
+            require(current.size < MAX_PLACES || current.any { it.id == learned.id }) { "Shranjenih je preveč lokacij." }
+            prefs[placesKey] = (current.filterNot { it.id == learned.id } + learned).map(SavedPlaceCodec::encode).toSet()
+        }
     }
 
     suspend fun upsert(place: SavedPlace) {
@@ -97,6 +160,8 @@ class SavedPlaceRepository(private val context: Context) {
         val normalized = places.mapNotNull(::normalize).distinctBy { it.id }
         context.savedPlacesDataStore.edit { prefs ->
             prefs[placesKey] = normalized.map(SavedPlaceCodec::encode).toSet()
+            // The open questions belong to the trips that this restore has just replaced.
+            prefs.remove(unknownKey)
         }
     }
 
@@ -157,28 +222,44 @@ class SavedPlaceRepository(private val context: Context) {
             lat = place.lat?.takeIf(::validLat),
             lon = place.lon?.takeIf(::validLon),
             matchRadiusMeters = place.matchRadiusMeters.coerceIn(100, 1500),
+            extraPoints = place.extraPoints.filter { validLat(it.lat) && validLon(it.lon) }.takeLast(MAX_EXTRA_POINTS),
         )
         return normalized.takeIf { it.id.isNotBlank() && it.name.isNotBlank() && it.address.isNotBlank() }
     }
 
     companion object {
         private const val EARTH_RADIUS_METERS = 6_371_000.0
+        private const val NEW_PLACE_RADIUS_METERS = 150
+        private const val MAX_UNKNOWN = 60
+        private const val MAX_IGNORED = 200
+        const val MAX_EXTRA_POINTS = 20
+
+        private fun isSamePoint(location: UnknownLocation, lat: Double, lon: Double) =
+            distanceMeters(location.lat, location.lon, lat, lon) <= NEW_PLACE_RADIUS_METERS
+
+        internal fun learn(places: List<SavedPlace>, location: UnknownLocation, name: String, placeId: String?): SavedPlace {
+            val known = places.firstOrNull { it.id == placeId } ?: places.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+            val distance = known?.distanceTo(location.lat, location.lon)
+            return when {
+                known == null -> SavedPlace(name = name, address = location.label, lat = location.lat, lon = location.lon,
+                    matchRadiusMeters = NEW_PLACE_RADIUS_METERS)
+                distance == null -> known.copy(lat = location.lat, lon = location.lon)
+                distance <= known.matchRadiusMeters -> known
+                else -> known.copy(extraPoints = (known.extraPoints + PlacePoint(location.lat, location.lon)).takeLast(MAX_EXTRA_POINTS))
+            }
+        }
+
+        internal fun encodePoints(points: List<PlacePoint>) = points.joinToString(";") { "${it.lat},${it.lon}" }
+
+        internal fun decodePoints(value: String): List<PlacePoint> = value.split(';').mapNotNull { item ->
+            val parts = item.split(',').mapNotNull(String::toDoubleOrNull)
+            if (parts.size == 2 && validLat(parts[0]) && validLon(parts[1])) PlacePoint(parts[0], parts[1]) else null
+        }
 
         fun nearestPlace(places: List<SavedPlace>, lat: Double, lon: Double): SavedPlaceMatch? {
             if (!validLat(lat) || !validLon(lon)) return null
             return places.asSequence()
-                .filter { it.hasCoordinates }
-                .map { place ->
-                    SavedPlaceMatch(
-                        place = place,
-                        distanceMeters = distanceMeters(
-                            lat,
-                            lon,
-                            requireNotNull(place.lat),
-                            requireNotNull(place.lon),
-                        ),
-                    )
-                }
+                .mapNotNull { place -> place.distanceTo(lat, lon)?.let { SavedPlaceMatch(place, it) } }
                 .filter { it.distanceMeters <= it.place.matchRadiusMeters }
                 .minByOrNull { it.distanceMeters }
         }
@@ -200,7 +281,7 @@ class SavedPlaceRepository(private val context: Context) {
 }
 
 object SavedPlaceCodec {
-    fun encode(place: SavedPlace): String = listOf(
+    fun encode(place: SavedPlace): String = listOfNotNull(
         place.id,
         place.name,
         place.address,
@@ -208,11 +289,12 @@ object SavedPlaceCodec {
         place.lat?.toString().orEmpty(),
         place.lon?.toString().orEmpty(),
         place.matchRadiusMeters.toString(),
+        place.extraPoints.takeIf { it.isNotEmpty() }?.let { SavedPlaceRepository.encodePoints(it) },
     ).joinToString("|") { encodeField(it) }
 
     fun decode(value: String): SavedPlace? = runCatching {
         val fields = value.split('|')
-        if (fields.size != 4 && fields.size != 7) return null
+        if (fields.size != 4 && fields.size != 7 && fields.size != 8) return null
         SavedPlace(
             id = decodeField(fields[0]),
             name = decodeField(fields[1]),
@@ -221,6 +303,7 @@ object SavedPlaceCodec {
             lat = fields.getOrNull(4)?.let(::decodeField)?.toDoubleOrNull(),
             lon = fields.getOrNull(5)?.let(::decodeField)?.toDoubleOrNull(),
             matchRadiusMeters = fields.getOrNull(6)?.let(::decodeField)?.toIntOrNull()?.coerceIn(100, 1500) ?: 250,
+            extraPoints = fields.getOrNull(7)?.let(::decodeField)?.let { SavedPlaceRepository.decodePoints(it) }.orEmpty(),
         ).takeIf { it.id.isNotBlank() && it.name.isNotBlank() && it.address.isNotBlank() }
     }.getOrNull()
 

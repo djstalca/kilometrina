@@ -2,7 +2,7 @@
 
 Native Android aplikacija za beleženje službenih voženj, dejansko GPS kilometrino, stroške in poročila.
 
-## Kilometrina 1.1.15
+## Kilometrina 1.1.16
 
 - takojšen začetek vožnje tudi v garaži in samodejno merjenje razdalje od prve zanesljive lokacije GPS,
 - foreground location service z vidnim obvestilom tudi pri ugasnjenem zaslonu,
@@ -13,6 +13,7 @@ Native Android aplikacija za beleženje službenih voženj, dejansko GPS kilomet
 - samodejna zaznava daljših postankov iz GPS trase in sestava relacije,
 - po samodejno zaznanem postanku se relacija prikaže za Potrdi/Uredi,
 - samodejno poimenovanje shranjenih lokacij po GPS območju; Prodent je prednastavljen kot Zvezna ulica 2A, Ljubljana,
+- po službeni vožnji vprašanje za točke zunaj shranjenih lokacij in predlogi ordinacij iz vgrajenega seznama (NIJZ, AJPES, GURS), brez interneta,
 - predlogi lokacij samo pri aktivnem polju, brez surovih GPS koordinat med običajnimi predlogi,
 - recovery nedokončane vožnje,
 - priljubljene lokacije in pametno prepoznavanje shranjenih ciljev,

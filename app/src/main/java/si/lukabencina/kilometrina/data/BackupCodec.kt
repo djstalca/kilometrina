@@ -199,6 +199,8 @@ object BackupCodec {
             require(place.lat == null || validLat(place.lat)) { "Neveljavna širina priljubljene lokacije." }
             require(place.lon == null || validLon(place.lon)) { "Neveljavna dolžina priljubljene lokacije." }
             require(place.matchRadiusMeters in 100..1500) { "Neveljaven radij priljubljene lokacije." }
+            require(place.extraPoints.size <= SavedPlaceRepository.MAX_EXTRA_POINTS &&
+                place.extraPoints.all { validLat(it.lat) && validLon(it.lon) }) { "Neveljavne dodatne točke priljubljene lokacije." }
         }
     }
 
@@ -273,6 +275,12 @@ object BackupCodec {
         .putNullable("lat", value.lat)
         .putNullable("lon", value.lon)
         .put("matchRadiusMeters", value.matchRadiusMeters)
+        .apply {
+            // Optional, so copies without extra points stay the same and older versions can still read the rest.
+            if (value.extraPoints.isNotEmpty()) put("extraPoints", JSONArray().apply {
+                value.extraPoints.forEach { put(JSONObject().put("lat", it.lat).put("lon", it.lon)) }
+            })
+        }
 
     private fun placeFromJson(obj: JSONObject) = SavedPlace(
         id = obj.getString("id"),
@@ -282,6 +290,11 @@ object BackupCodec {
         lat = obj.nullableDouble("lat"),
         lon = obj.nullableDouble("lon"),
         matchRadiusMeters = obj.optInt("matchRadiusMeters", 250).coerceIn(100, 1500),
+        extraPoints = obj.optJSONArray("extraPoints")?.let { points ->
+            (0 until points.length()).map { index ->
+                points.getJSONObject(index).let { PlacePoint(it.getDouble("lat"), it.getDouble("lon")) }
+            }
+        }.orEmpty(),
     )
 
     private fun tripToJson(value: TripEntity) = JSONObject()

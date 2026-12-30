@@ -91,6 +91,7 @@ import kotlinx.coroutines.withContext
 import si.lukabencina.kilometrina.data.AppSettings
 import si.lukabencina.kilometrina.data.AttachmentInput
 import si.lukabencina.kilometrina.data.AttachmentSummary
+import si.lukabencina.kilometrina.data.Clinic
 import si.lukabencina.kilometrina.data.SavedPlace
 import si.lukabencina.kilometrina.data.TripEntity
 import si.lukabencina.kilometrina.data.TripKinds
@@ -954,6 +955,7 @@ private fun LocationField(
                 recentLocations = recentLocations,
                 onSavedPlace = onSavedPlace,
                 onRecentLocation = onValueChange,
+                onClinic = { onValueChange(it.tripLabel) },
             )
         }
     }
@@ -966,6 +968,7 @@ private fun QuickLocationRow(
     recentLocations: List<String>,
     onSavedPlace: (SavedPlace) -> Unit,
     onRecentLocation: (String) -> Unit,
+    onClinic: (Clinic) -> Unit,
 ) {
     val normalizedQuery = query.trim().lowercase()
     val saved = remember(savedPlaces, normalizedQuery) {
@@ -987,7 +990,12 @@ private fun QuickLocationRow(
             .distinct()
             .take(5)
     }
-    if (saved.isEmpty() && recent.isEmpty()) return
+    val register = rememberClinicRegister()
+    val clinics = remember(register, savedPlaces, normalizedQuery) {
+        register.search(normalizedQuery, limit = 6).takeIf { found -> found.none { it.tripLabel.equals(normalizedQuery, true) } }.orEmpty()
+            .filterNot { clinic -> savedPlaces.any { it.name.equals(clinic.name, ignoreCase = true) } }
+    }
+    if (saved.isEmpty() && recent.isEmpty() && clinics.isEmpty()) return
 
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(saved, key = { "saved-${it.id}" }) { place ->
@@ -996,6 +1004,7 @@ private fun QuickLocationRow(
         items(recent, key = { "recent-$it" }) { address ->
             SuggestionChip(onClick = { onRecentLocation(address) }, label = { Text(shortLocation(address)) })
         }
+        items(clinics, key = { "clinic-${it.name}|${it.address}" }) { clinic -> ClinicChip(clinic) { onClinic(clinic) } }
     }
 }
 

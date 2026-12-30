@@ -51,6 +51,7 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import si.lukabencina.kilometrina.data.GpsQuality
 import si.lukabencina.kilometrina.data.TripEntity
+import si.lukabencina.kilometrina.data.UnknownLocation
 import si.lukabencina.kilometrina.location.GpsSignalEvaluator
 import si.lukabencina.kilometrina.location.GpsSignalQuality
 import si.lukabencina.kilometrina.location.SegmentRejectionReason
@@ -75,6 +76,8 @@ fun HomeScreen(
     onSelectVehicle: (String) -> Unit = {},
     onOpenCurrentMonth: () -> Unit = onOpenTrips,
     onOpenReports: () -> Unit = {},
+    onNameLocation: (UnknownLocation, String, String?) -> Unit = { _, _, _ -> },
+    onSkipLocation: (UnknownLocation, Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     var purpose by rememberSaveable { mutableStateOf("") }
@@ -85,6 +88,8 @@ fun HomeScreen(
     var pendingDisclosureAction by remember { mutableStateOf<PendingLocationAction?>(null) }
     var showStopDialog by remember { mutableStateOf(false) }
     var showDetails by rememberSaveable { mutableStateOf(false) }
+    var namingLocation by rememberSaveable { mutableStateOf(false) }
+    val unknownVisit = uiState.unknownVisit.takeIf { uiState.activeTrip == null }
 
     val purposeSuggestions = remember(uiState.savedPlaces, uiState.recentPurposes) {
         buildList {
@@ -160,7 +165,12 @@ fun HomeScreen(
                             else -> "Vožnja se trenutno beleži."
                         },
                     )
-                    if (uiState.activeTrip == null) uiState.routeReviewTrip?.let { trip ->
+                    // One question at a time. The route is confirmed after its places have names.
+                    if (unknownVisit != null) UnknownLocationCard(
+                        location = unknownVisit.first,
+                        onName = { namingLocation = true },
+                        onSkip = { onSkipLocation(unknownVisit.first, false) },
+                    ) else if (uiState.activeTrip == null) uiState.routeReviewTrip?.let { trip ->
                         RouteReviewCard(
                             trip = trip,
                             onConfirm = { onConfirmRouteReview(trip.id) },
@@ -219,6 +229,21 @@ fun HomeScreen(
         vehicleState = uiState.vehicleState,
         onSelectVehicle = onSelectVehicle,
         onDismiss = { showDetails = false },
+    )
+
+    if (namingLocation && unknownVisit != null) UnknownLocationSheet(
+        location = unknownVisit.first,
+        trip = unknownVisit.second,
+        savedPlaces = uiState.savedPlaces,
+        onSave = { name, placeId ->
+            namingLocation = false
+            onNameLocation(unknownVisit.first, name, placeId)
+        },
+        onIgnore = {
+            namingLocation = false
+            onSkipLocation(unknownVisit.first, true)
+        },
+        onDismiss = { namingLocation = false },
     )
 
     pendingDisclosureAction?.let { action ->

@@ -48,6 +48,8 @@ fun tripCountLabel(count: Int) = countLabel(count, "vožnja", "vožnji", "vožnj
 fun attachmentCountLabel(count: Int) = countLabel(count, "priloga", "prilogi", "priloge", "prilog")
 fun expenseCountLabel(count: Int) = countLabel(count, "strošek", "stroška", "stroški", "stroškov")
 
+fun extraPointCountLabel(count: Int) = countLabel(count, "dodatna točka", "dodatni točki", "dodatne točke", "dodatnih točk")
+
 fun formatDate(epochMillis: Long): String =
     Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).format(dateFormatter)
 

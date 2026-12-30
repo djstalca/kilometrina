@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import si.lukabencina.kilometrina.location.SegmentRejectionReason
 import si.lukabencina.kilometrina.location.SegmentEvaluation
 import si.lukabencina.kilometrina.location.TrackingMath
+import java.io.IOException
 import java.util.Locale
 
 data class LocationAppendResult(
@@ -27,6 +28,8 @@ class TripRepository(
     private val settingsRepository: SettingsRepository,
     private val calendarSuggestionRepository: CalendarSuggestionRepository,
     private val restoring: () -> Boolean = { false },
+    /** Replaces the phone's address service in tests. */
+    private val addressLookup: (suspend (Double, Double) -> String?)? = null,
 ) {
     val trips: Flow<List<TripEntity>> = dao.observeTrips()
     val activeTrip: Flow<TripEntity?> = dao.observeActiveTrip()
@@ -207,15 +210,15 @@ class TripRepository(
         }
         val endAddress = finalLocation?.let {
             matchedPlace?.name ?: reverseGeocode(it.latitude, it.longitude)
-        } ?: "Lokacija ni na voljo"
+        } ?: NO_LOCATION
         val startAddress = when (active.gpsQuality) {
-            GpsQuality.WAITING -> "Lokacija ni na voljo"
+            GpsQuality.WAITING -> NO_LOCATION
             GpsQuality.RESOLVING -> smartLocationLabel(active.startLat, active.startLon)
             else -> active.startAddress
         }
         // A clock correction during the trip must not create a record that backups reject.
         val endTime = System.currentTimeMillis().coerceAtLeast(active.startTime)
-        val genericPurpose = active.purpose.trim().equals("Službena pot", ignoreCase = true)
+        val genericPurpose = active.hasGenericPurpose()
         val savedPlacePurpose = matchedPlace?.defaultPurpose?.takeIf { it.isNotBlank() && genericPurpose }
         val settings = settingsRepository.settings.first()
         val calendarSuggestion = if (settings.calendarIntegrationEnabled && genericPurpose && savedPlacePurpose == null) {
@@ -225,7 +228,8 @@ class TripRepository(
         }
         val smartPurpose = savedPlacePurpose ?: calendarSuggestion?.title ?: active.purpose
         val points = dao.getPointsForTrip(active.id)
-        val automaticStops = automaticStopLabels(points, startAddress, endAddress)
+        val detectedStops = detectStops(points, startAddress, endAddress)
+        val automaticStops = detectedStops.map { it.label }
         val gpsAssessment = when {
             points.isEmpty() && active.gpsQuality == GpsQuality.WAITING ->
                 GpsAssessment(GpsQuality.POOR, "Brez signala GPS. Ročno dopolni relacijo in razdaljo.")
@@ -249,6 +253,43 @@ class TripRepository(
                 calendarTitle = calendarSuggestion?.title.orEmpty(),
             ),
         )
+        if (active.tripKind == TripKinds.PRIVATE) return
+        val unknown = buildList {
+            val hasStart = active.gpsQuality != GpsQuality.WAITING && (active.startLat != 0.0 || active.startLon != 0.0)
+            if (hasStart && savedPlaceRepository.nearestPlace(active.startLat, active.startLon) == null) {
+                add(UnknownLocation(active.id, TripPoint.START, startAddress, active.startLat, active.startLon, active.startTime))
+            }
+            detectedStops.forEachIndexed { index, stop ->
+                if (!stop.known) add(UnknownLocation(active.id, TripPoint.STOP, stop.label, stop.candidate.lat, stop.candidate.lon,
+                    stop.candidate.timestamp, index))
+            }
+            if (finalLocation != null && matchedPlace == null) {
+                add(UnknownLocation(active.id, TripPoint.END, endAddress, finalLocation.latitude, finalLocation.longitude, endTime))
+            }
+        }
+        // The trip is already saved. A full disk may lose the questions, but must not keep tracking alive.
+        try {
+            savedPlaceRepository.addUnknownLocations(unknown)
+        } catch (_: IOException) {
+        }
+    }
+
+    /** Remember a visited point as a place and write its name into the trips that stopped there. */
+    suspend fun nameLocation(location: UnknownLocation, name: String, placeId: String?) {
+        check(!restoring()) { "Počakaj na konec obnovitve." }
+        savedPlaceRepository.learnPlace(location, name, placeId)
+        applySavedPlaces()
+    }
+
+    /** Answer the open questions that a saved place now covers. */
+    suspend fun applySavedPlaces() {
+        if (restoring()) return
+        val answered = savedPlaceRepository.unknownLocations.first().filter { location ->
+            val place = savedPlaceRepository.nearestPlace(location.lat, location.lon)?.place
+            if (place != null) dao.namePoint(location, place)
+            place != null || dao.getTrip(location.tripId) == null
+        }
+        savedPlaceRepository.removeUnknownLocations(answered)
     }
 
     suspend fun updateCompletedTrip(trip: TripEntity) {
@@ -300,31 +341,33 @@ class TripRepository(
         }
     }
 
-    private suspend fun automaticStopLabels(
+    private data class DetectedStop(val label: String, val candidate: AutomaticRouteDetector.Candidate, val known: Boolean)
+
+    private suspend fun detectStops(
         points: List<LocationPointEntity>,
         startAddress: String,
         endAddress: String,
-    ): List<String> {
+    ): List<DetectedStop> {
         val candidates = AutomaticRouteDetector.detect(points)
         if (candidates.isEmpty()) return emptyList()
 
         val normalizedEndpoints = setOf(startAddress.trim().lowercase(), endAddress.trim().lowercase())
-        val labels = mutableListOf<String>()
+        val stops = mutableListOf<DetectedStop>()
         for (candidate in candidates) {
-            val label = savedPlaceRepository.displayNameFor(candidate.lat, candidate.lon)
-                ?: reverseGeocodeStop(candidate.lat, candidate.lon)
-                ?: continue
-            val clean = label.trim().take(TripRouteCodec.MAX_ADDRESS_LENGTH)
-            if (clean.isBlank() || clean.lowercase() in normalizedEndpoints) continue
-            if (labels.lastOrNull()?.equals(clean, ignoreCase = true) == true) continue
-            labels += clean
+            val saved = savedPlaceRepository.displayNameFor(candidate.lat, candidate.lon)
+            val label = saved ?: reverseGeocodeStop(candidate.lat, candidate.lon) ?: continue
+            // The same cleaning as in the stored trip, so the text can be found again when the stop gets a name.
+            val clean = TripRouteCodec.sanitize(listOf(label)).firstOrNull() ?: continue
+            if (clean.lowercase() in normalizedEndpoints) continue
+            if (stops.lastOrNull()?.label.equals(clean, ignoreCase = true)) continue
+            stops += DetectedStop(clean, candidate, saved != null)
         }
-        return labels.take(TripRouteCodec.MAX_STOPS)
+        return stops.take(TripRouteCodec.MAX_STOPS)
     }
 
     private suspend fun reverseGeocodeStop(lat: Double, lon: Double): String? = resolveLocationLabel(lat, lon)
 
-    private suspend fun resolveLocationLabel(lat: Double, lon: Double): String? = withContext(Dispatchers.IO) {
+    private suspend fun resolveLocationLabel(lat: Double, lon: Double): String? = if (addressLookup != null) addressLookup(lat, lon) else withContext(Dispatchers.IO) {
         runCatching {
             @Suppress("DEPRECATION")
             Geocoder(context, Locale.forLanguageTag("sl-SI")).getFromLocation(lat, lon, 1)?.firstOrNull()?.let { address ->

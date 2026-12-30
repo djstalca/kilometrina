@@ -50,6 +50,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import si.lukabencina.kilometrina.data.AppSettings
+import si.lukabencina.kilometrina.data.Clinic
 import si.lukabencina.kilometrina.data.SavedPlace
 import si.lukabencina.kilometrina.data.Vehicle
 import si.lukabencina.kilometrina.data.VehicleState
@@ -67,6 +68,8 @@ fun SettingsScreen(
     onSaveVehicle: (Vehicle, Boolean) -> Unit,
     onDeleteVehicle: (String) -> Unit,
     onSetDefaultVehicle: (String) -> Unit,
+    ignoredPointCount: Int = 0,
+    onAskAboutIgnoredPoints: () -> Unit = {},
     header: @Composable () -> Unit = { ScreenHeader("Nastavitve") },
 ) {
     var rateText by rememberSaveable { mutableStateOf("") }
@@ -273,7 +276,10 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             Text(place.name, fontWeight = FontWeight.SemiBold)
                             Text(place.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("Samodejna prepoznava: ${place.matchRadiusMeters} m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(listOfNotNull(
+                                "Samodejna prepoznava: ${place.matchRadiusMeters} m",
+                                place.extraPoints.size.takeIf { it > 0 }?.let(::extraPointCountLabel),
+                            ).joinToString(" • "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (place.defaultPurpose.isNotBlank()) Text(place.defaultPurpose, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
                         IconButton(onClick = { editingPlace = place }) { Icon(Icons.Outlined.Edit, contentDescription = "Uredi ${place.name}") }
@@ -286,6 +292,9 @@ fun SettingsScreen(
                 Icon(Icons.Outlined.Add, contentDescription = null)
                 Text(" Dodaj lokacijo")
             }
+            if (ignoredPointCount > 0) TextButton(onClick = onAskAboutIgnoredPoints, modifier = Modifier.fillMaxWidth()) {
+                Text("Znova sprašuj o utišanih lokacijah ($ignoredPointCount)")
+            }
         }
 
         InfoCard(
@@ -297,6 +306,11 @@ fun SettingsScreen(
             icon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
             title = "Podatki ostanejo tvoji",
             text = "Vožnje, vozila in lokacije so lokalni. Pod Več → Podatki lahko narediš popolno varnostno kopijo.",
+        )
+        InfoCard(
+            icon = { Icon(Icons.Outlined.Place, contentDescription = null) },
+            title = "Seznam ordinacij",
+            text = "Predlogi zobozdravstvenih ordinacij so shranjeni v aplikaciji in delujejo brez interneta. $CLINIC_SOURCE",
         )
     }
 
@@ -397,6 +411,10 @@ private fun SavedPlaceDialog(place: SavedPlace?, onDismiss: () -> Unit, onSave: 
     var address by remember(place?.id) { mutableStateOf(place?.address.orEmpty()) }
     var defaultPurpose by remember(place?.id) { mutableStateOf(place?.defaultPurpose.orEmpty()) }
     var radiusText by remember(place?.id) { mutableStateOf((place?.matchRadiusMeters ?: 150).toString()) }
+    var extraPoints by remember(place?.id) { mutableStateOf(place?.extraPoints.orEmpty()) }
+    // Set while the address is still the one of the picked clinic, whose position is already known.
+    var clinic by remember { mutableStateOf<Clinic?>(null) }
+    val located = clinic?.takeIf { it.address.equals(address.trim(), ignoreCase = true) }
     val radius = radiusText.toIntOrNull()
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -404,6 +422,7 @@ private fun SavedPlaceDialog(place: SavedPlace?, onDismiss: () -> Unit, onSave: 
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FormField(value = name, onValueChange = { name = it.take(60) }, label = "Ime ali stranka", placeholder = "npr. Prodent", singleLine = true)
+                if (place == null) ClinicChips(name) { name = it.name; address = it.address; clinic = it }
                 FormField(value = address, onValueChange = { address = it.take(160) }, label = "Naslov", placeholder = "Ulica, kraj", singleLine = true)
                 FormField(value = defaultPurpose, onValueChange = { defaultPurpose = it.take(80) }, label = "Privzeti namen (neobvezno)", placeholder = "npr. Obisk stranke", singleLine = true)
                 FormField(
@@ -416,6 +435,9 @@ private fun SavedPlaceDialog(place: SavedPlace?, onDismiss: () -> Unit, onSave: 
                     singleLine = true,
                     isError = radius != null && radius !in 100..1500,
                 )
+                if (extraPoints.isNotEmpty()) TextButton(onClick = { extraPoints = emptyList() }) {
+                    Text("Odstrani dodatne točke (${extraPoints.size})")
+                }
             }
         },
         confirmButton = {
@@ -427,9 +449,10 @@ private fun SavedPlaceDialog(place: SavedPlace?, onDismiss: () -> Unit, onSave: 
                             name = name,
                             address = address,
                             defaultPurpose = defaultPurpose,
-                            lat = place?.takeIf { it.address.trim().equals(address.trim(), ignoreCase = true) }?.lat,
-                            lon = place?.takeIf { it.address.trim().equals(address.trim(), ignoreCase = true) }?.lon,
+                            lat = place?.takeIf { it.address.trim().equals(address.trim(), ignoreCase = true) }?.lat ?: located?.lat,
+                            lon = place?.takeIf { it.address.trim().equals(address.trim(), ignoreCase = true) }?.lon ?: located?.lon,
                             matchRadiusMeters = (radius ?: 150).coerceIn(100, 1500),
+                            extraPoints = extraPoints,
                         ),
                     )
                 },

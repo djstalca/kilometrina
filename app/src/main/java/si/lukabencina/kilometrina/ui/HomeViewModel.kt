@@ -30,6 +30,7 @@ import si.lukabencina.kilometrina.data.ExpenseEntity
 import si.lukabencina.kilometrina.data.LocationPointEntity
 import si.lukabencina.kilometrina.data.SavedPlace
 import si.lukabencina.kilometrina.data.TripEntity
+import si.lukabencina.kilometrina.data.UnknownLocation
 import si.lukabencina.kilometrina.data.Vehicle
 import si.lukabencina.kilometrina.data.VehicleState
 import si.lukabencina.kilometrina.data.routeStops
@@ -57,7 +58,15 @@ data class HomeUiState(
     val expenses: List<ExpenseEntity> = emptyList(),
     /** A thinned GPS trace of [recentTrip] for the drawing on the home screen. */
     val recentRoute: List<LocationPointEntity> = emptyList(),
+    val unknownLocations: List<UnknownLocation> = emptyList(),
+    val ignoredPointCount: Int = 0,
 ) {
+    /** The next point to name, with its trip. */
+    val unknownVisit: Pair<UnknownLocation, TripEntity>?
+        get() = unknownLocations.firstNotNullOfOrNull { location ->
+            trips.firstOrNull { it.id == location.tripId && it.endTime != null }?.let { location to it }
+        }
+
     val recentTrip: TripEntity?
         get() = trips.firstOrNull { it.endTime != null }
 
@@ -101,6 +110,8 @@ private data class PreferencesState(
     val settings: AppSettings,
     val savedPlaces: List<SavedPlace>,
     val vehicles: VehicleState,
+    val unknownLocations: List<UnknownLocation>,
+    val ignoredPointCount: Int,
 )
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -112,8 +123,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         app.settingsRepository.settings,
         app.savedPlaceRepository.places,
         app.vehicleRepository.state,
-    ) { settings, savedPlaces, vehicles ->
-        PreferencesState(settings, savedPlaces, vehicles)
+        app.savedPlaceRepository.unknownLocations,
+        app.savedPlaceRepository.ignoredPointCount,
+    ) { settings, savedPlaces, vehicles, unknownLocations, ignoredPointCount ->
+        PreferencesState(settings, savedPlaces, vehicles, unknownLocations, ignoredPointCount)
     }
 
     private val tripData = combine(
@@ -154,6 +167,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             attachments = tripDataValue.attachments,
             expenses = tripDataValue.expenses,
             recentRoute = route,
+            unknownLocations = preferencesValue.unknownLocations,
+            ignoredPointCount = preferencesValue.ignoredPointCount,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
@@ -168,6 +183,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 app.savedPlaceRepository.seedDefaultPlacesIfNeeded()
                 app.savedPlaceRepository.resolveMissingCoordinates()
+                repository.applySavedPlaces()
             }
             if (settings.autoDetectionEnabled && DrivingDetectionManager.hasPermission(application)) {
                 runCatching { DrivingDetectionManager.enable(application) }
@@ -287,7 +303,23 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun savePlace(place: SavedPlace) {
-        viewModelScope.launch { app.savedPlaceRepository.upsert(place) }
+        viewModelScope.launch {
+            app.savedPlaceRepository.upsert(place)
+            repository.applySavedPlaces()
+        }
+    }
+
+    fun nameLocation(location: UnknownLocation, name: String, placeId: String?) {
+        // A failed save leaves the question open, so it can be answered again.
+        viewModelScope.launch { runCatching { repository.nameLocation(location, name, placeId) } }
+    }
+
+    fun skipLocation(location: UnknownLocation, forever: Boolean) {
+        viewModelScope.launch { app.savedPlaceRepository.skipUnknownLocation(location, forever) }
+    }
+
+    fun askAboutIgnoredPoints() {
+        viewModelScope.launch { app.savedPlaceRepository.forgetIgnoredPoints() }
     }
 
     fun deletePlace(id: String) {

@@ -95,6 +95,14 @@ interface TripDao {
         updateTrip(trip.copy(parkingCents = latest.parkingCents, tollsCents = latest.tollsCents))
     }
 
+    /** Name one point of a finished trip; other fields and a pending route review stay as they are. */
+    @Transaction
+    suspend fun namePoint(location: UnknownLocation, place: SavedPlace) {
+        val trip = getTrip(location.tripId)?.takeIf { it.endTime != null } ?: return
+        val named = trip.withPlace(location, place)
+        if (named != trip) updateTrip(named)
+    }
+
     @Transaction
     suspend fun completeTrip(completed: TripEntity) {
         val latest = getTrip(completed.id) ?: return

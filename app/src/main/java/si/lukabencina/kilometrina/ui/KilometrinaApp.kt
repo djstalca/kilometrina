@@ -121,6 +121,8 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
                         selectedTabName = MainTab.Reports.name
                     },
                     onSelectVehicle = viewModel::setDefaultVehicle,
+                    onNameLocation = viewModel::nameLocation,
+                    onSkipLocation = viewModel::skipLocation,
                     onConfirmRouteReview = viewModel::confirmRouteReview,
                     onEditRouteReview = { tripId ->
                         editTripId = tripId
@@ -176,6 +178,8 @@ fun KilometrinaApp(viewModel: HomeViewModel = viewModel()) {
                     onSaveVehicle = viewModel::saveVehicle,
                     onDeleteVehicle = viewModel::deleteVehicle,
                     onSetDefaultVehicle = viewModel::setDefaultVehicle,
+                    ignoredPointCount = uiState.ignoredPointCount,
+                    onAskAboutIgnoredPoints = viewModel::askAboutIgnoredPoints,
                 )
             } }
         }
